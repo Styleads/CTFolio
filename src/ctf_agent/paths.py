@@ -1,6 +1,8 @@
 """Workspace discovery and the per-user XDG profile."""
 
+import hashlib
 import os
+import platform
 from pathlib import Path
 
 from .storage import WorkspaceError, ensure_directory, read_record
@@ -19,6 +21,20 @@ def profile_roots():
     return roots
 
 
+def environment_id():
+    try:
+        machine = Path("/etc/machine-id").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        machine = platform.node()
+    identity = [machine, platform.machine(), str(Path("/").stat().st_dev)]
+    # Linux keeps the initial mount namespace ID stable; isolated namespaces differ.
+    try:
+        identity.append(os.readlink("/proc/self/ns/mnt"))
+    except OSError:
+        pass
+    return hashlib.sha256(":".join(identity).encode()).hexdigest()[:24]
+
+
 def inventory():
     path = profile_roots()["state"] / "tools.json"
     try:
@@ -30,6 +46,12 @@ def inventory():
         code = exc.code if isinstance(exc, WorkspaceError) else "access_denied"
         return None, [{"code": code, "message": "The tool inventory could not be read."}]
     tools = record.get("tools")
+    if "environments" in record:
+        environments = record["environments"]
+        current = environments.get(environment_id()) if isinstance(environments, dict) else None
+        if current is None and isinstance(environments, dict):
+            return None, [{"code": "inventory_missing", "message": "This environment has no tool inventory."}]
+        tools = current.get("tools") if isinstance(current, dict) else None
     if not isinstance(tools, list) or any(
         not isinstance(entry, dict)
         or not isinstance(entry.get("tool_id"), str)

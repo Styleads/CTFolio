@@ -15,6 +15,9 @@ CHALLENGE = "OSINT-001"
 def workspace(tmp_path):
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    env.pop("OPENCODE_CONFIG_DIR", None)
+    env.pop("CODEX_HOME", None)
     launcher = env.get("CTFOLIO_TEST_LAUNCHER")
     if launcher:
         command = [launcher]
@@ -216,3 +219,47 @@ def test_strict_discovery(workspace):
     call("context", CHALLENGE, cwd=nested, expect="corrupt_data")
     call("solve", CHALLENGE, cwd=nested, payload=request("blocked", 0), expect="corrupt_data")
     assert not (event / "challenges").exists()
+
+
+def test_global_registration_and_inventory(workspace):
+    event, fixture, call = workspace
+    roots = call("profile")["data"]["roots"]
+    manifest = Path(roots["data"]) / "install-manifest.json"
+    home = event.parent / "HOME"
+    config = event.parent / "XDG_CONFIG_HOME"
+    shared = home / ".agents" / "skills" / "ctf-resume" / "SKILL.md"
+    claude = home / ".claude" / "skills" / "ctf-resume" / "SKILL.md"
+    opencode = config / "opencode" / "commands" / "ctf-resume.md"
+    assert call("register", "--client", "codex")["ok"]
+    assert not shared.exists() and not manifest.exists()
+    assert call("register", "--client", "codex", "--apply")["ok"]
+    before = shared.stat().st_mtime_ns, manifest.stat().st_mtime_ns
+    repeat = call("register", "--client", "codex", "--apply")
+    assert {entry["action"] for entry in repeat["data"]["changes"]} == {"unchanged"}
+    assert before == (shared.stat().st_mtime_ns, manifest.stat().st_mtime_ns)
+    assert call("register", "--client", "antigravity", "--client", "claude", "--client", "opencode", "--apply")["ok"]
+    assert shared.read_bytes() == claude.read_bytes()
+    assert "$ARGUMENTS" in opencode.read_text()
+    edited = shared.read_text() + "\nUser addition\n"
+    shared.write_text(edited)
+    assert call("doctor")["warnings"][0]["code"] == "adapter_conflict"
+    opencode.unlink()
+    assert call("repair", "--apply")["ok"] and opencode.exists()
+    assert shared.read_text() == edited
+    assert call("uninstall")["ok"] and opencode.exists()
+    assert call("uninstall", "--apply")["ok"]
+    assert shared.read_text() == edited
+    assert not opencode.exists() and not claude.exists()
+
+    state = Path(roots["state"]) / "tools.json"
+    before_state = state.read_bytes()
+    preview = call("setup", "--tool", "python")
+    assert preview["ok"] and state.read_bytes() == before_state
+    assert call("setup", "--tool", "python", "--apply")["ok"]
+    assert call("init", payload=fixture)["ok"]
+    second = event.parent / "Other Event"
+    second.mkdir()
+    assert call("init", cwd=second, payload={**fixture, "name": "Other Event"})["ok"]
+    assert call("context", CHALLENGE)["data"]["tools"] == call("context", CHALLENGE, cwd=second)["data"]["tools"]
+    brief = call("resume", CHALLENGE, "--brief")["data"]
+    assert brief == {"outcome": "UNATTEMPTED", "candidate_count": 0}

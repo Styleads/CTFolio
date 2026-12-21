@@ -8,8 +8,9 @@ from zipfile import ZipFile
 
 MODULES = {
     "__init__.py", "__main__.py", "challenges.py", "cli.py", "events.py",
-    "models.py", "paths.py", "reports.py", "storage.py",
+    "models.py", "paths.py", "reports.py", "storage.py", "doctor.py", "environment.py", "installation.py",
 }
+SKILLS = {"ctf-init", "ctf-solve", "ctf-resume", "ctf-accept", "ctf-reject", "ctf-finish", "ctf-doctor", "ctf-setup"}
 EGG_INFO = {"PKG-INFO", "SOURCES.txt", "entry_points.txt", "top_level.txt", "dependency_links.txt", "requires.txt"}
 DIST_INFO = {"METADATA", "RECORD", "WHEEL", "entry_points.txt", "top_level.txt", "licenses/LICENSE"}
 
@@ -33,6 +34,7 @@ def verify(directory):
         contents = [name for name in package.namelist() if not name.endswith("/")]
         check(contents, {
             *(f"ctf_agent/{name}" for name in MODULES),
+            *(f"ctf_agent/resources/skills/{name}.md" for name in SKILLS),
             *(f"{stem}.dist-info/{name}" for name in DIST_INFO),
         }, "wheel")
     with tarfile.open(archive, "r:gz") as package:
@@ -49,6 +51,7 @@ def verify(directory):
         check(files, {
             "LICENSE", "MANIFEST.in", "PKG-INFO", "README.md", "pyproject.toml", "setup.cfg",
             *(f"src/ctf_agent/{name}" for name in MODULES),
+            *(f"src/ctf_agent/resources/skills/{name}.md" for name in SKILLS),
             *(f"src/ctfolio.egg-info/{name}" for name in EGG_INFO),
         }, "source distribution")
     print(f"Verified wheel and source distribution for {stem}")

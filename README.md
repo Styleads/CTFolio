@@ -1,18 +1,29 @@
 # CTfolio
 
-CTfolio is a local-first workspace manager for recording CTF events, picking up work from a saved checkpoint, and assembling a private walkthrough. The Phase 1 preview is an offline Python helper for Linux and Python 3.11+.
+CTfolio is a local-first workspace manager for recording CTF events, picking up work from a saved checkpoint, and assembling a private walkthrough. The preview includes an offline Python helper and local coding-client integrations for Linux and Python 3.11+.
 
 ## Install the preview
 
-Create a user-owned virtual environment and install a locally built wheel. The helper has no runtime dependencies.
+Install a locally built wheel in an isolated user environment. The helper has no runtime dependencies. If you use pipx, install the wheel and ensure its launcher directory is on your client's PATH.
 
 ```sh
-python -m venv ~/.local/venvs/ctfolio
-~/.local/venvs/ctfolio/bin/python -m pip install /path/to/ctfolio-0.1.0-py3-none-any.whl
-~/.local/venvs/ctfolio/bin/ctf-agent --version
+pipx install /path/to/ctfolio-0.1.0-py3-none-any.whl
+ctf-agent register --client codex --client opencode
+ctf-agent register --client codex --client opencode --apply
+ctf-agent setup --json
+ctf-agent setup --apply
 ```
 
-Activate the environment to use the shorter `ctf-agent` command. An installed environment also supports `python -m ctf_agent`. To update, install the replacement wheel in the same environment. To remove it, run that environment's `python -m pip uninstall ctfolio`. Event folders and XDG profile files are independent of the installation.
+A user-owned virtual environment also works. Make its `ctf-agent` launcher available in each client's shell. Register any combination of `codex`, `antigravity`, `claude`, and `opencode`. Later registration reuses the profile. Review the preview before applying it. Start a new client session or reload its commands after registration.
+
+| Client | Start an event |
+| --- | --- |
+| Codex | Invoke the `ctf-init` skill with `$ctf-init`. |
+| Antigravity | Invoke `/ctf-init` from the skill menu. |
+| Claude Code | Invoke `/ctf-init`. |
+| OpenCode | Invoke `/ctf-init`. |
+
+To update, replace the wheel in the same isolated environment, preview `ctf-agent repair`, and run `ctf-agent repair --apply` to refresh managed adapters. To remove the adapters, preview `ctf-agent uninstall` and run `ctf-agent uninstall --apply`. Then remove the isolated package with `pipx uninstall ctfolio` or that environment's `python -m pip uninstall ctfolio`. Event folders and tool inventories stay on disk.
 
 ## Try Paper Trail
 
@@ -30,7 +41,7 @@ JSON
 
 From a fresh session with access to the event folder, `ctf-agent resume OSINT-001 --json` retrieves the checkpoint. A second client can open its own attempt with `resume OSINT-001 --begin`. Use `candidate` to keep a private answer locally, then `reject` or `accept` after the player confirms the platform's response. Run `ctf-agent finish` for the private walkthrough. [Helper commands and input formats](docs/commands.md)
 
-The player supplies the typed import and performs submissions manually. The helper makes no network calls and searches only for an event marker in the current directory or its ancestors. An explicit `--event PATH` selects a workspace for a single invocation.
+The player supplies the typed import and performs submissions manually. Event commands run offline and discover the event marker in the current directory or its ancestors. An explicit `--event PATH` selects a workspace for a single invocation.
 
 ## Data and recovery
 
@@ -40,7 +51,7 @@ If a write is interrupted, rerun the same request with its original request ID a
 
 ## Preview scope
 
-Phase 1 supports helper commands in a terminal or shell-capable local session. The client names in the example are labels for attempt ownership. Codex, Antigravity, Claude Code, and OpenCode registration and chat commands are planned for Phase 2. The preview reads a supplied inventory and accepts structured proposals. Live inventory collection, automatic extraction, organizer corrections, attachment tracking, multipart results, scoring, official snapshots, sanitized exports, and migrations come in later phases.
+The preview accepts structured proposals and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. Automatic extraction, organizer corrections, attachment tracking, multipart results, scoring, official snapshots, sanitized exports, and migrations come in later phases. [Setup and diagnostics](docs/commands.md)
 
 ## Develop
 

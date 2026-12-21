@@ -1,0 +1,5 @@
+Read a committed checkpoint and resume local bookkeeping.
+
+Run `ctf-agent resume ID --json` for the selected challenge. Summarize the latest checkpoint, current attempt, rules, and candidate states. To take over as a new client when the user asks, use `resume ID --begin --json` with request_id, expected_revision, and the actual client label on stdin. A stale revision requires refreshing context before another write.
+
+When asked for a handoff to copy outside this workspace, use `resume ID --brief --json`. Show the returned status and count to the player for review before any sharing.

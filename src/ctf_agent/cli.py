@@ -6,7 +6,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import challenges, events, reports
+from . import challenges, doctor, environment, events, installation, reports
 from .models import CHALLENGE_ID, identifier
 from .paths import discover_event, inventory, profile_roots
 from .storage import WorkspaceError, parse_json
@@ -34,6 +34,11 @@ def arguments():
         pass
     commands = parser.add_subparsers(dest="command", required=True)
     descriptions = {
+        "register": "preview or install selected client adapters",
+        "repair": "preview or restore managed client adapters",
+        "uninstall": "preview or remove unchanged managed adapters",
+        "setup": "preview or save tool inventory and manage selected packages",
+        "doctor": "diagnose registration and inventory without writes",
         "profile": "show local XDG roots and available inventory",
         "init": "initialize an event from a typed JSON proposal on stdin",
         "context": "read the current challenge context",
@@ -48,10 +53,21 @@ def arguments():
     for command, description in descriptions.items():
         child = commands.add_parser(command, help=description)
         common_flags(child)
-        if command not in ("profile", "init", "finish"):
+        if command in ("register", "repair", "uninstall", "setup"):
+            child.add_argument("--apply", action="store_true", help="apply the proposed changes")
+        if command == "register":
+            child.add_argument("--client", action="append", choices=installation.CLIENTS)
+        if command == "setup":
+            child.add_argument("--refresh", action="store_true", help="bypass cached tool checks")
+            child.add_argument("--tool", action="append", choices=environment.TOOLS)
+            child.add_argument("--install", action="append", choices=environment.TOOLS)
+            child.add_argument("--decline", action="append", choices=environment.TOOLS)
+        if command in ("context", "solve", "resume", "checkpoint", "candidate", "reject", "accept"):
             child.add_argument("challenge_id", metavar="CHALLENGE_ID")
         if command == "resume":
-            child.add_argument("--begin", action="store_true", help="start a new client attempt from JSON on stdin")
+            mode = child.add_mutually_exclusive_group()
+            mode.add_argument("--begin", action="store_true", help="start a new client attempt from JSON on stdin")
+            mode.add_argument("--brief", action="store_true", help="show only a shareable status summary")
     return parser
 
 
@@ -70,6 +86,12 @@ def input_object():
 
 def run(args):
     explicit = getattr(args, "event", None)
+    if args.command in ("register", "repair", "uninstall"):
+        return installation.registration(args.command, getattr(args, "client", None) or (), args.apply)
+    if args.command == "setup":
+        return environment.setup(args)
+    if args.command == "doctor":
+        return doctor.diagnose(explicit)
     if args.command == "profile":
         tools, warnings = inventory()
         roots = {key: str(path) for key, path in profile_roots().items()}
@@ -82,6 +104,8 @@ def run(args):
     challenge_id = identifier(args.challenge_id, "challenge ID", CHALLENGE_ID)
     if args.command == "context" or (args.command == "resume" and not args.begin):
         result = challenges.context(root, challenge_id)
+        if args.command == "resume" and args.brief:
+            return {"outcome": result["outcome"], "candidate_count": result["candidate_count"]}, []
         result["tools"], warnings = inventory()
         return result, warnings
     operation = "begin" if args.command in ("solve", "resume") else args.command
