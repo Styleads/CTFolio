@@ -502,3 +502,179 @@ def test_initial_message_id_is_reserved(workspace):
                           message_id="initial")
     call("update", "--apply", payload=change, expect="source_conflict")
     assert call("history")["data"]["revision"] == 1
+
+
+def test_phase_four_paper_trail(workspace):
+    event, fixture, call = workspace
+    fixture.update({"baseline": 300, "score_policy": "current_value"})
+    fixture["challenges"][0]["hints"] = [{"id": "H1", "cost": 50}]
+    fixture["challenges"][1]["parts"] = [{"id": "P1", "required": True}, {"id": "P2", "required": True}]
+    fixture["challenges"][3]["attachments"] = ["poster.txt"]
+    assert call("init", payload=fixture)["ok"]
+    assert any(item["id"] == "STEG-001" for item in call("triage")["data"]["blocked"])
+    charge = event_change("charge", 1, [
+        {"kind": "hint_purchase", "challenge_id": CHALLENGE, "hint_id": "H1",
+         "receipt_id": "manual", "confirmed": True, "cost": 50},
+    ])
+    assert call("update", "--apply", payload=charge) == call("update", "--apply", payload=charge)
+    assert call("status")["data"]["score"]["local"]["value"] == 250
+    assert call("solve", CHALLENGE, payload=request("start", 0, expected_event_revision=2))["ok"]
+    wrong = request("wrong", 1, attempt="A001", expected_event_revision=2, value="discarded synthetic value")
+    assert call("candidate", CHALLENGE, payload=wrong)["ok"]
+    confirmed = {"expected_event_revision": 2, "confirmed": True, "feedback": "Player checked platform."}
+    assert call("reject", CHALLENGE, payload=request(
+        "reject", 2, attempt="A001", candidate_id="C1", **confirmed,
+    ))["ok"]
+    assert call("resume", CHALLENGE, "--begin", payload=request(
+        "handoff", 3, client="opencode", expected_event_revision=2,
+    ))["ok"]
+    manual = request("right", 4, client="opencode", attempt="A002", value="PRIVATE_PHASE4_TEST",
+                     contribution="AI_ASSISTED", **confirmed)
+    committed = call("accept", CHALLENGE, payload=manual)
+    assert committed["ok"] and committed == call("accept", CHALLENGE, payload=manual)
+    assert call("status")["data"]["score"]["local"]["value"] == 350
+
+    assert call("solve", "MISC-001", payload=request("start", 0, expected_event_revision=2))["ok"]
+    partial = request("partial", 1, attempt="A001", value="answer to part one", **confirmed)
+    call("accept", "MISC-001", payload=partial, expect="ambiguous_part")
+    assert call("accept", "MISC-001", payload={**partial, "part_id": "P1"})["ok"]
+    team = request("team", 0, contribution="TEAMMATE", **confirmed)
+    assert call("accept", "FORENSICS-001", payload=team)["data"]["candidate_id"] is None
+    assert call("solve", "STEG-001", payload=request("start", 0, expected_event_revision=2))["ok"]
+    assert call("checkpoint", "STEG-001", payload=request(
+        "park", 1, attempt="A001", expected_event_revision=2, kind="blocker", work_state="PARKED",
+        blocker_code="MISSING_INPUT", summary="The poster is still missing.", sources=["announcement"],
+    ))["ok"]
+    repricing = event_change("price", 2, [
+        {"kind": "challenge", "challenge_id": CHALLENGE, "set": {"points": 75}},
+        {"kind": "event", "set": {"official_score": {"value": 349, "at": "2026-12-26T13:00:00Z", "source": "Scoreboard"}}},
+    ])
+    assert call("update", "--apply", payload=repricing)["ok"]
+    status = call("status")["data"]
+    assert status["score"]["local"]["value"] == 350
+    assert status["score"]["official"]["value"] == 349
+    assert status["personal_completed"] == 1
+    assert status["counts"] == {"SOLVED": 2, "PARTIAL": 1, "UNSOLVED": 1, "UNATTEMPTED": 1}
+    assert call("finish")["ok"]
+    for view in (status, (event / "walkthrough.md").read_text()):
+        assert "PRIVATE_PHASE4_TEST" not in str(view)
+
+    call("reject", CHALLENGE, payload=request(
+        "contradiction", 5, client="opencode", attempt="A002", candidate_id="C2",
+        **{**confirmed, "expected_event_revision": 3},
+    ), expect="result_conflict")
+    correction = request("correction", 5, result="VOID", supersedes="S2", source="Organizer correction",
+                         **{**confirmed, "expected_event_revision": 3})
+    corrected = call("correct-result", CHALLENGE, payload=correction)
+    assert corrected["ok"] and corrected == call("correct-result", CHALLENGE, payload=correction)
+    assert call("status")["data"]["score"]["local"]["value"] == 275
+
+
+def test_review_passes_and_concurrent_parts(workspace):
+    _, fixture, call = workspace
+    fixture["challenges"][0]["parts"] = [{"id": "P1", "required": True}, {"id": "P2", "required": True}]
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    assert call("checkpoint", CHALLENGE, payload=request(
+        "note", 1, attempt="A001", kind="observation", summary="Earlier interpretation sentinel",
+    ))["ok"]
+    primary = call("review", CHALLENGE)["data"]
+    assert primary["statement"] and "Earlier interpretation sentinel" not in str(primary)
+    compare = ("review", CHALLENGE, "--compare", "--event-revision", "1", "--challenge-revision", "2")
+    assert call(*compare)["data"]["prior_interpretations"][0]["id"] == "E1"
+
+    def confirm(part):
+        return call("accept", CHALLENGE, payload=request(
+            part, 2, attempt="A001", part_id=part, value=f"synthetic {part}",
+            confirmed=True, feedback="Player confirmed.",
+        ))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(confirm, ("P1", "P2")))
+    assert sum(result["ok"] for result in results) == 1
+    assert any((result["error"] or {}).get("code") == "stale_revision" for result in results)
+    assert call("context", CHALLENGE)["data"]["outcome"] == "PARTIAL"
+    call(*compare, expect="stale_revision")
+
+
+def test_sequential_parts_and_per_part_scoring(workspace):
+    _, fixture, call = workspace
+    fixture.update({"score_policy": "per_part", "baseline": 0})
+    fixture["challenges"][0]["parts"] = [
+        {"id": "P1", "required": True, "points": 4},
+        {"id": "P2", "required": True, "points": 6, "requires": ["P1"]},
+        {"id": "P3", "required": False, "points": 3},
+    ]
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    call("candidate", CHALLENGE, payload=request(
+        "early", 1, attempt="A001", part_id="P2", value="second example",
+    ), expect="part_blocked")
+    for index, expected in ((1, 4), (2, 10), (3, 13)):
+        assert call("accept", CHALLENGE, payload=request(
+            f"accept-{index}", index, attempt="A001", part_id=f"P{index}", value=f"example {index}",
+            confirmed=True, feedback="Player confirmed.",
+        ))["ok"]
+        assert call("status")["data"]["score"]["local"]["value"] == expected
+    assert call("context", CHALLENGE)["data"]["outcome"] == "SOLVED"
+
+
+def test_optional_part_handoff_and_actionable_pending(workspace):
+    _, fixture, call = workspace
+    fixture["challenges"][0]["parts"] = [{"id": "P1", "required": True}, {"id": "P2", "required": False}]
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    for revision, part in ((1, "P1"), (2, "P2")):
+        assert call("candidate", CHALLENGE, payload=request(
+            part, revision, attempt="A001", part_id=part, value=f"candidate for {part}",
+        ))["ok"]
+    assert call("accept", CHALLENGE, payload=request(
+        "verified", 3, attempt="A001", part_id="P1", value="different confirmed answer",
+        confirmed=True, feedback="Player checked.",
+    ))["ok"]
+    assert call("status")["data"]["pending_confirmations"] == 1
+    context = call("context", CHALLENGE)["data"]
+    assert context["outcome"] == "SOLVED"
+    assert context["active_attempt"]["id"] == "A001"
+    assert call("resume", CHALLENGE, "--begin", payload=request("handoff", 4, client="opencode"))["ok"]
+
+
+def test_result_without_required_attempt_reports_attempt_conflict(workspace):
+    _, fixture, call = workspace
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    call("accept", CHALLENGE, payload=request(
+        "missing-attempt", 1, value="synthetic", confirmed=True, feedback="Player checked.",
+    ), expect="attempt_conflict")
+
+
+def test_correcting_whole_result_preserves_single_part_default(workspace):
+    _, fixture, call = workspace
+    assert call("init", payload=fixture)["ok"]
+    assert call("accept", CHALLENGE, payload=request(
+        "whole", 0, part_id="WHOLE", contribution="TEAMMATE", confirmed=True, feedback="Player checked.",
+    ))["ok"]
+    assert call("correct-result", CHALLENGE, payload=request(
+        "void", 1, supersedes="S1", result="VOID", source="Organizer corrected the record",
+        confirmed=True, feedback="Player checked.",
+    ))["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 2))["ok"]
+    assert call("candidate", CHALLENGE, payload=request("new", 3, attempt="A001", value="synthetic"))["ok"]
+
+
+def test_incomplete_per_part_score_preserves_known_award(workspace):
+    _, fixture, call = workspace
+    fixture.update({"score_policy": "per_part", "baseline": 0})
+    fixture["challenges"][0]["parts"] = [
+        {"id": "P1", "required": True, "points": 7},
+        {"id": "P2", "required": True},
+    ]
+    assert call("init", payload=fixture)["ok"]
+    for revision, part in enumerate(("P1", "P2")):
+        assert call("accept", CHALLENGE, payload=request(
+            part, revision, part_id=part, contribution="TEAMMATE", confirmed=True, feedback="Player checked.",
+        ))["ok"]
+    estimate = call("status")["data"]["score"]["local"]
+    assert estimate["value"] is None
+    assert estimate["known_earned"] == 7
+    assert estimate["unknown_awards"] == [CHALLENGE]

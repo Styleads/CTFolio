@@ -192,3 +192,31 @@ def test_unchanged_attachment_restores_missing_original_and_rejects_damage(event
         attachments.register(event, "MISC-001", repeat, apply=True)
     assert error.value.code == "corrupt_attachment"
     assert blob.read_bytes() == b"damaged"
+
+
+def test_challenge_schema_upgrade_preserves_old_record_on_interruption(event, monkeypatch):
+    path = event / "challenges" / "MISC-001" / "flags.json"
+    start = {"request_id": "start-v1", "expected_revision": 0, "client": "manual"}
+    original_reply = challenges.change(event, "MISC-001", "begin", start)
+    legacy = storage.read_record(path, 2)
+    legacy["schema_version"] = 1
+    storage.write_record(path, legacy)
+    before = path.read_bytes()
+    backup = path.with_name("flags.v1.backup.json")
+    assert challenges.change(event, "MISC-001", "begin", start) == original_reply
+    assert not backup.exists()
+    checkpoint = {"request_id": "new", "expected_revision": 1, "client": "manual", "attempt_id": "A001",
+                  "kind": "observation", "summary": "A new finding."}
+
+    def interrupted(*args):
+        raise OSError("interrupted record replacement")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(challenges, "write_record", interrupted)
+        with pytest.raises(OSError):
+            challenges.change(event, "MISC-001", "checkpoint", checkpoint)
+    assert path.read_bytes() == backup.read_bytes() == before
+    result = challenges.change(event, "MISC-001", "checkpoint", checkpoint)
+    assert result == challenges.change(event, "MISC-001", "checkpoint", checkpoint)
+    assert storage.read_record(path, 2)["revision"] == 2
+    assert backup.read_bytes() == before

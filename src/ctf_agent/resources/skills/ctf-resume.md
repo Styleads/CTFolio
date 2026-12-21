@@ -5,3 +5,5 @@ Run `ctf-agent resume ID --json` for the selected challenge. Summarize the lates
 When asked for a handoff to copy outside this workspace, use `resume ID --brief --json`. Show the returned status and count to the player for review before any sharing.
 
 Check event_revision, effective rules, and stale markers before relying on previous work. Pass expected_event_revision on writes after organizer updates. If a handoff requires reclaiming a previous attempt, include an explicit reclaim_reason and preserve its history.
+
+Show unresolved part prerequisites and the current blocker when present. Treat returned reminders as suggestions based on time since saved activity. Include the next permitted action and keep private candidate values out of routine handoffs.

@@ -11,3 +11,5 @@ walkthrough.md
 **/challenges/*/flags.json
 **/challenges/*/.flags.json.*.tmp
 **/challenges/*/files/
+**/challenges/*/flags.v1.backup.json
+**/challenges/*/.flags.v1.backup.json.*.tmp

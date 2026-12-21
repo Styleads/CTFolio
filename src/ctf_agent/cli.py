@@ -6,7 +6,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import attachments, challenges, doctor, environment, events, installation, reports, updates
+from . import attachments, challenges, doctor, environment, events, installation, reports, updates, workflow
 from .models import string
 from .paths import discover_event, inventory, profile_roots
 from .storage import WorkspaceError, parse_json
@@ -44,6 +44,10 @@ def arguments():
         "update": "preview or apply typed event changes",
         "attachments": "preview or register an attachment from the challenge inbox",
         "history": "read recent event audit metadata or a selected source revision",
+        "triage": "rank available work and show blockers",
+        "status": "summarize local progress and scores",
+        "review": "read primary evidence or compare with earlier notes",
+        "correct-result": "record a sourced correction to a confirmed result",
         "context": "read the current challenge context",
         "solve": "start an attempt using a JSON request on stdin",
         "resume": "read context or start a new client attempt with --begin",
@@ -69,8 +73,12 @@ def arguments():
             child.add_argument("--tool", action="append", choices=environment.TOOLS)
             child.add_argument("--install", action="append", choices=environment.TOOLS)
             child.add_argument("--decline", action="append", choices=environment.TOOLS)
-        if command in ("context", "solve", "resume", "checkpoint", "candidate", "reject", "accept", "attachments"):
+        if command in ("context", "solve", "resume", "checkpoint", "candidate", "reject", "accept", "attachments", "review", "correct-result"):
             child.add_argument("challenge_id", metavar="CHALLENGE_ID")
+        if command == "review":
+            child.add_argument("--compare", action="store_true")
+            child.add_argument("--event-revision", type=int)
+            child.add_argument("--challenge-revision", type=int)
         if command == "resume":
             mode = child.add_mutually_exclusive_group()
             mode.add_argument("--begin", action="store_true", help="start a new client attempt from JSON on stdin")
@@ -106,6 +114,8 @@ def run(args):
     if args.command == "init":
         return events.initialize(explicit.resolve() if explicit is not None else Path.cwd(), input_object()), []
     root = discover_event(explicit)
+    if args.command in ("triage", "status"):
+        return workflow.overview(root, triage=args.command == "triage")
     if args.command == "finish":
         return reports.finish(root), []
     if args.command == "update":
@@ -113,6 +123,8 @@ def run(args):
     if args.command == "history":
         return updates.history(root, args.revision), []
     challenge_id = events.resolve_challenge(events.load_event(root), string(args.challenge_id, "challenge selector", 200))
+    if args.command == "review":
+        return workflow.review(root, challenge_id, args.compare, args.event_revision, args.challenge_revision), []
     if args.command == "attachments":
         return attachments.register(root, challenge_id, input_object(), args.apply), []
     if args.command == "context" or (args.command == "resume" and not args.begin):
@@ -122,7 +134,7 @@ def run(args):
         result["tools"], warnings = inventory()
         return result, warnings
     operation = "begin" if args.command in ("solve", "resume") else args.command
-    return challenges.change(root, challenge_id, operation, input_object()), []
+    return challenges.change(root, challenge_id, "correct" if operation == "correct-result" else operation, input_object()), []
 
 
 def print_plain(data, prefix=""):

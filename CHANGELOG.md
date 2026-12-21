@@ -10,3 +10,6 @@
 - Added previewable organizer updates, scoped rules, source history, corrections, attachment versions, and confirmed hint receipts.
 - Preserved Phase 1 and Phase 2 event data through lazy schema upgrades with private backups.
 - Added named challenge lookup, explicit attempt reclaim, and stale-work checks after event changes.
+- Added triage, compact status, and two-pass evidence review with source-linked checkpoints.
+- Added multipart outcomes, teammate credit, sourced result corrections, and separate official and local scores.
+- Added challenge schema 2 with a private backup on the first write to a legacy record.

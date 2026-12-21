@@ -3,7 +3,7 @@
 import hashlib
 import string
 
-from .challenges import outcome, read_challenge
+from .challenges import effective_submissions, outcome, read_challenge
 from .events import current, load_event, rules_for, work_revision
 from .models import rule_status
 from .storage import WorkspaceError, atomic_write, read_bytes, writer_lock
@@ -57,13 +57,14 @@ def render(event, records):
                 sections.extend([f"{entry['id']} · {entry['attempt_id']}{stale}", block(entry["summary"])])
                 if entry["sources"]:
                     sections.append(block("\n".join(entry["sources"])))
-        submissions = record["parts"][0]["submissions"]
-        if submissions:
+        results = [(part["id"], entry) for part in record["parts"] for entry in effective_submissions(part)]
+        if results:
             sections.append("### Recorded outcomes")
-            sections.extend(
-                f"- {entry['candidate_id']} · {entry['result']} ({entry['attempt_id']})"
-                for entry in submissions
-            )
+            for part_id, entry in results:
+                part_label = f"{part_id} · " if len(record["parts"]) > 1 or part_id != "P1" else ""
+                candidate = entry["candidate_id"] or "Answer undisclosed"
+                who = entry["attempt_id"] or entry.get("contribution", "UNKNOWN")
+                sections.append(f"- {part_label}{candidate} · {entry['result']} ({who})")
     return ("\n\n".join(sections) + "\n").encode("utf-8")
 
 

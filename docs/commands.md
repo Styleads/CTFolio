@@ -54,7 +54,7 @@ JSON
 ctf-agent finish --json
 ```
 
-The rejection request uses the same shape and records a distinct outcome. A rejected exact value cannot be registered as a fresh candidate. The preview supports one required part, P1. Keep exact values out of shell arguments and checkpoints. For real material, use a private input file or a client's stdin handling to avoid interactive shell history.
+The rejection request uses the same shape and records a distinct outcome. A rejected exact value cannot be registered as a fresh candidate. Keep exact values out of shell arguments and checkpoints. For real material, use a private input file or a client's stdin handling to avoid interactive shell history.
 
 ## Register and diagnose
 
@@ -102,4 +102,22 @@ Challenge commands accept a stable ID, a platform ID, or an unambiguous title or
 
 Place a regular file in `challenges/ID/files/`. Run `attachments ID` with a JSON object on stdin containing `name`, `request_id`, and `expected_revision`. Add `--apply` to save the immutable original and link its version to the event. The helper uses the explicit filename, rejects symlinks and nonregular files, and does not execute or unpack attachments. This preview limits individual files to 64 MiB. An unchanged file creates no second version. To restore a missing private copy from identical inbox bytes, register it again with a fresh request ID and the current revision. A damaged copy produces `corrupt_attachment`. Preserve it separately before restoring from a verified backup. A replacement marks affected findings and pending candidates stale. Bytes overwritten before the first registration cannot be recovered.
 
-Event updates and attachments use the event revision. Read context again after either kind of write and supply the new revision on challenge writes. Rule updates preserve scoped conditions and source history. A challenge cannot loosen an applicable event prohibition. Purchases are bookkeeping records. Automatic payment, score calculations, multipart outcome transitions, and submission corrections are outside Phase 3.
+Event updates and attachments use the event revision. Read context again after either kind of write and supply the new revision on challenge writes. Rule updates preserve scoped conditions and source history. A challenge cannot loosen an applicable event prohibition. Purchases are bookkeeping records. The player performs payments and submissions manually.
+
+## Triage, status, and independent review
+
+`ctf-agent triage --json` returns up to five choices and five blocked challenges. The helper checks scoped AI rules, required inputs, dependencies, event time, and player-recorded work states. The client can use the tool inventory and explicit effort ranges to explain the ranking. An optional `effort_minutes` field on a challenge takes a low and high estimate.
+
+`ctf-agent status --json` returns outcome counts, personal participation, active owners, pending confirmations, time left, and available choices. It separates the latest official observation from a local estimate. An event can declare `score_policy` as `current_value` for repriced whole-task awards, `at_confirmation` for whole-task values recorded at completion, or `per_part` for explicit part awards. A null estimate indicates missing inputs or an unsupported policy. Supply an official observation as `official_score` with `value`, `at`, and `source`. Use `score_adjustment` with aggregate `bonuses` and `penalties` when the organizer confirms them. Updates preserve previous observations. The official balance never enters the local calculation.
+
+`ctf-agent review ID --json` supplies primary challenge material, registered originals metadata, and submission facts. After assessing those, use `review ID --compare --event-revision REV --challenge-revision REV --json` to read earlier interpretations tied to the same revisions. Save disagreements with a checkpoint of kind `review` and source references. Checkpoints can also carry an evidence `label`, `work_state`, and `blocker_code`. Use `WAITING_USER`, `BLOCKED`, or `PARKED` to hold work and `IN_PROGRESS` to resume it.
+
+## Parts, attribution, and corrections
+
+A new challenge may declare up to 20 `parts` with IDs such as `P1`, a `required` boolean, and optional `points`. With several parts, pass `part_id` on candidate, accept and reject requests. A single-part challenge still defaults to P1 if no parts were declared.
+
+An acceptance can name a pending candidate or provide an exact manual `value` using the active attempt. Supply `contribution` as `SELF`, `AI_ASSISTED`, `TEAMMATE`, `COLLABORATIVE`, or `UNKNOWN`. An undisclosed teammate result can omit the answer and attempt. Use `part_id` of `WHOLE` for an explicitly confirmed whole-task teammate result. Required parts determine completion and optional parts remain separately recorded.
+
+Use `ctf-agent correct-result ID --json` for a player-confirmed correction. Send the usual request ID, revisions, and client label with `supersedes` set to the current submission ID, `result` set to `ACCEPTED`, `REJECTED`, or `VOID`, and include `confirmed: true`, `feedback`, and `source`. This keeps the original result and derives current credit from the correction.
+
+A part can list earlier part IDs in `requires` to block new candidates until those parts are confirmed. Context shows unresolved prerequisites. An optional event `reminder_minutes` object sets `checkpoint`, `reassess`, and `park` thresholds, with zero disabling an individual suggestion. Context checks elapsed wall time since the latest saved activity. These suggestions measure inactivity and are evaluated when context is read.

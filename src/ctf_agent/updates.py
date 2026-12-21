@@ -3,6 +3,7 @@
 import hashlib
 import json
 from copy import deepcopy
+from datetime import datetime
 
 from .events import backup_legacy, current, find_challenge, load_event, upgrade_record
 from .models import (
@@ -61,6 +62,8 @@ def normalize_change(change):
     if kind == "challenge":
         fields(change, ("kind", "challenge_id", "set"))
         patch = nonempty(challenge_patch(change["set"]))
+        if "parts" in patch:
+            invalid("Part definitions are fixed when the challenge is added.")
         if "rules" in patch or "hints" in patch:
             invalid("Use scoped rules and hint_offer changes for existing challenges.")
         return {"kind": kind, "challenge_id": challenge_identifier(change["challenge_id"]), "set": patch}
@@ -120,6 +123,11 @@ def apply_changes(event, raw):
         selected = change.get("challenge_id")
         challenge = find_challenge(event, selected) if selected else None
         if kind == "event":
+            new_score = change["set"].get("official_score")
+            old_score = state.get("official_score")
+            if old_score and new_score and raw["supersedes"] is None:
+                if datetime.fromisoformat(new_score["at"]) < datetime.fromisoformat(old_score["at"]):
+                    invalid("An older official score cannot replace the current observation.")
             differences.extend(record_patch(state, change["set"], "event"))
             all_stale |= any(
                 item["scope"] == "event/flag_format" and item["before"] != item["after"] for item in differences
