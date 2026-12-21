@@ -19,13 +19,13 @@ Common error codes include `missing_context`, `unknown_challenge`, `ambiguous_ch
 | `context ID` or `resume ID` | Show the event rules, statement, challenge revision, last committed checkpoint, current attempt, and up to the ten most recently added candidate IDs with states. Include profile inventory when readable. |
 | `finish` | Build or refresh `walkthrough.md` with one section per challenge. Requires `private_reporting` to be explicitly `allowed`. |
 
-The event proposal requires `name`, `source` with `label` and exact `text`, and an array of 1–100 `challenges`. Each challenge requires a unique `id` such as `OSINT-001`, `title`, `category`, and `statement`. Nonnegative integer `points` are optional and remain null when unknown. An optional `timezone` uses an IANA identifier. An optional `rules` object accepts `ai_assistance` and `private_reporting` with `allowed`, `prohibited`, `conditional`, or `unknown`. Omitted rule states become `unknown`. Supply valid UTF-8 JSON through stdin. Unknown fields fail validation. [Paper Trail sample input](../tests/fixtures/paper-trail.json)
+The event proposal requires `name`, `source` with `label` and exact `text`, and an array of 1–100 `challenges`. Each challenge requires a unique `id` such as `OSINT-001` and a `title`. Category and statement can be omitted or null. Nonnegative integer `points` are optional and remain null when unknown. An optional `timezone` uses an IANA identifier. The `rules` object can record `ai_assistance`, `private_reporting`, `autonomy`, `external_sharing`, `platform_access`, `submission`, `hint_use`, `author_contact`, `writeup_authorship`, `disclosure`, and `publication_embargo`. Use `allowed`, `prohibited`, `conditional`, or `unknown`, or an object with `status` and `conditions`. Omitted rule states are unknown. Supply valid UTF-8 JSON through stdin. Unknown fields fail validation. [Paper Trail sample input](../tests/fixtures/paper-trail.json)
 
 The profile reads `${XDG_STATE_HOME:-$HOME/.local/state}/ctf-agent/tools.json`. A minimal record is `{"schema_version":1,"tools":[{"tool_id":"document-reader","status":"available"}]}`. Supported statuses are `available`, `unavailable`, and `inaccessible`. Missing or unreadable inventory produces a warning and a null value. Legacy single-profile inventories remain readable. After setup, the helper selects the inventory for the current environment.
 
 ## Change a challenge
 
-All challenge writes take a JSON object on stdin. Include a unique `request_id` for the challenge, the `expected_revision` from context (or the previous successful write), and a short lowercase `client` label. A fresh challenge starts at revision 0. Each committed change increments that revision. An exact replay with the same request ID returns the original response, including its revision. To recover from a stale revision, reload context and choose a new request ID for the revised action.
+All challenge writes take a JSON object on stdin. Include a unique `request_id` for the challenge, the `expected_revision` from context (or the previous successful write), and a short lowercase `client` label. Pass `expected_event_revision` from context on challenge writes after the event moves past revision 1. A fresh challenge starts at revision 0. Each committed change increments that revision. An exact replay with the same request ID returns the original response, including its revision. To recover from a stale revision, reload context and choose a new request ID for the revised action.
 
 | Operation | Additional input |
 | --- | --- |
@@ -76,3 +76,30 @@ For an Arch-compatible system, `ctf-agent setup --install jq` previews the packa
 `resume ID --brief` returns only the outcome and candidate count for user-reviewed sharing. It leaves out local paths, event titles, notes, and candidate values.
 
 The adapter paths follow the clients' documented user-level locations. Codex and OpenCode discovery were checked in isolated local sessions. Antigravity and Claude Code were checked through generated files. [Codex skills](https://developers.openai.com/codex/skills/) · [Antigravity skills](https://antigravity.google/docs/skills/) · [Claude Code skills](https://code.claude.com/docs/en/skills) · [OpenCode commands](https://opencode.ai/docs/commands/)
+
+## Review and apply event changes
+
+`ctf-agent update` previews an update from JSON stdin. Add `--apply` to commit it. Supply a unique `request_id`, the current event `expected_revision`, a `source` with `label` and exact relevant `text`, and a `changes` array. Record redacted material through optional `source.omissions`. Prefer a stable `source.message_id` when the organizer provides one. Replaying that source with the same changes returns the original receipt. A message ID recorded at initialization is reserved for that import. A correction uses a new source and `supersedes` set to the latest revision of all affected fields.
+
+| Change kind | Required details |
+| --- | --- |
+| `event` | `set` with selected event fields such as `name`, `timezone`, `timezone_text`, `starts_at`, `ends_at`, `baseline`, `flag_format` or `scoring`. |
+| `add_challenge` | `challenge` with the same shape as an import entry. |
+| `challenge` | `challenge_id` and `set` with selected fields such as title, statement, category, points, platform ID, aliases, expected attachments, dependencies or flag format. |
+| `rules` | `set` with changed rules and an optional `challenge_id` for a scoped update. |
+| `hint_offer` | `challenge_id` and `hint` with its stable `id`, optional `title`, and cost in points or null. |
+| `hint_purchase` | `challenge_id`, `hint_id`, `receipt_id`, actual `cost`, and `confirmed` set to true after a manual purchase. |
+
+```json
+{"request_id":"paper-trail-update-01","expected_revision":1,"source":{"label":"Organizer","message_id":"msg-17","text":"The map task is now worth 75 points."},"changes":[{"kind":"challenge","challenge_id":"OSINT-001","set":{"points":75}}]}
+```
+
+`history` shows recent audit scopes. `history --revision REV` shows the private record and source for a selected revision. UTC timestamps require an explicit offset on input. Use `timezone_text` to keep ambiguous abbreviations while leaving unresolved deadlines unset. Optional initial hint offers, expected attachments, flag format, starting balance and deadlines are illustrated by the [updated Paper Trail proposal](../tests/fixtures/paper-trail-phase3.json).
+
+Challenge commands accept a stable ID, a platform ID, or an unambiguous title or alias. A platform ID cannot match another challenge’s stable ID. Each challenge supports up to 100 hint offers. Organizer changes can mark saved findings and pending candidates stale. Confirmed submission history remains intact. To record a reviewed stale candidate with exactly the same value, submit a new candidate request with `revalidate_candidate_id` pointing to the latest matching stale candidate. A client can explicitly take over an attempt with `resume ID --begin`. Include `reclaim_reason` to also start a replacement attempt with the same client label.
+
+## Register a private attachment
+
+Place a regular file in `challenges/ID/files/`. Run `attachments ID` with a JSON object on stdin containing `name`, `request_id`, and `expected_revision`. Add `--apply` to save the immutable original and link its version to the event. The helper uses the explicit filename, rejects symlinks and nonregular files, and does not execute or unpack attachments. This preview limits individual files to 64 MiB. An unchanged file creates no second version. To restore a missing private copy from identical inbox bytes, register it again with a fresh request ID and the current revision. A damaged copy produces `corrupt_attachment`. Preserve it separately before restoring from a verified backup. A replacement marks affected findings and pending candidates stale. Bytes overwritten before the first registration cannot be recovered.
+
+Event updates and attachments use the event revision. Read context again after either kind of write and supply the new revision on challenge writes. Rule updates preserve scoped conditions and source history. A challenge cannot loosen an applicable event prohibition. Purchases are bookkeeping records. Automatic payment, score calculations, multipart outcome transitions, and submission corrections are outside Phase 3.

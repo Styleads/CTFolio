@@ -1,0 +1,25 @@
+{
+  "name": "Paper Trail",
+  "timezone": "Asia/Kolkata",
+  "timezone_text": "IST (India)",
+  "starts_at": "2026-12-26T09:00:00+05:30",
+  "ends_at": "2026-12-26T17:00:00+05:30",
+  "baseline": 300,
+  "flag_format": "demo{...}",
+  "rules": {
+    "ai_assistance": "allowed",
+    "private_reporting": "allowed",
+    "submission": {"status": "conditional", "conditions": "The player submits manually."}
+  },
+  "source": {
+    "label": "Organizers' announcement",
+    "text": "Where was this? OSINT. 100. Check the synthetic map. Hint available for 50.\nPaper Trail runs Dec 26 2026, 9am to 5pm IST (India). AI and private notes allowed; submit manually. Format demo{...}. Starting balance 300.\nTwo envelopes (misc), P1 and P2. Only full completion earns points.\nArchive inventory, forensics, 25 points. Count the folders.\nPoster, steg. File coming later.\nUnsorted notes, misc. Put the notes in order."
+  },
+  "challenges": [
+    {"id": "OSINT-001", "title": "Where was this?", "category": "osint", "statement": "Check the synthetic map.", "points": 100, "platform_id": "map-1", "hints": [{"id": "H1", "title": "Map clue", "cost": 50}]},
+    {"id": "MISC-001", "title": "Two envelopes", "category": "misc", "statement": "P1 and P2. Only full completion earns points."},
+    {"id": "FORENSICS-001", "title": "Archive inventory", "category": "forensics", "statement": "Count the folders.", "points": 25},
+    {"id": "STEG-001", "title": "Poster", "category": "steg", "attachments": ["poster.txt"]},
+    {"id": "MISC-002", "title": "Unsorted notes", "category": "misc", "statement": "Put the notes in order."}
+  ]
+}

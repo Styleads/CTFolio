@@ -84,3 +84,111 @@ def test_profile_roots_and_incompatible_inventory(tmp_path, monkeypatch):
     tools, warnings = inventory()
     assert tools is None and warnings[0]["code"] == "unsupported_schema"
     assert state.read_bytes() == before
+
+
+def test_upgrade_preserves_legacy_marker_until_first_committed_edit(event, monkeypatch):
+    from ctf_agent import updates
+
+    marker = event / ".ctf" / "event.json"
+    existing = events.load_event(event)
+    legacy = {key: existing[key] for key in ("event_id", "revision", "created_at", "import")}
+    legacy.update({"schema_version": 1, "compatible_extra": "Keep this value"})
+    storage.write_record(marker, legacy)
+    legacy_bytes = marker.read_bytes()
+    challenges.change(event, "MISC-001", "begin", {
+        "request_id": "legacy-start", "expected_revision": 0, "client": "manual",
+    })
+    updated = {
+        "request_id": "upgrade", "expected_revision": 1,
+        "source": {"label": "Announcement", "text": "The name has changed."},
+        "changes": [{"kind": "event", "set": {"name": "Revised Paper Trail"}}],
+    }
+    backup = marker.with_name("event.v1.backup.json")
+    assert updates.update(event, updated)["revision"] == 2
+    assert marker.read_bytes() == legacy_bytes and not backup.exists()
+
+    def out_of_space(path, content):
+        raise OSError("simulated backup space failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(events, "atomic_write", out_of_space)
+        with pytest.raises(OSError):
+            updates.update(event, updated, apply=True)
+    assert not backup.exists() and marker.read_bytes() == legacy_bytes
+
+    original_replace = os.replace
+
+    def interruption(source, target):
+        if Path(target) == marker:
+            raise OSError("simulated migration interruption")
+        original_replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.os, "replace", interruption)
+        with pytest.raises(OSError):
+            updates.update(event, updated, apply=True)
+    assert marker.read_bytes() == backup.read_bytes() == legacy_bytes
+    result = updates.update(event, updated, apply=True)
+    assert updates.update(event, updated, apply=True) == result
+    migrated = events.load_event(event)
+    assert migrated["schema_version"] == 2
+    assert migrated["event_id"] == legacy["event_id"]
+    assert migrated["import"] == legacy["import"]
+    assert migrated["compatible_extra"] == legacy["compatible_extra"]
+    assert backup.stat().st_mode & 0o777 == 0o600
+    assert challenges.context(event, "MISC-001")["active_attempt"]["id"] == "A001"
+
+
+def test_attachment_copy_before_commit_is_safe_to_retry(event, monkeypatch):
+    from ctf_agent import attachments
+
+    inbox = event / "challenges" / "MISC-001" / "files"
+    inbox.mkdir(parents=True)
+    (inbox / "paper.txt").write_text("harmless attachment")
+    original_replace = os.replace
+
+    def interruption(source, target):
+        if Path(target).name == "event.json":
+            raise OSError("simulated interruption before attachment registration")
+        original_replace(source, target)
+
+    payload = {"request_id": "paper", "name": "paper.txt", "expected_revision": 1}
+    with monkeypatch.context() as patch:
+        patch.setattr(storage.os, "replace", interruption)
+        with pytest.raises(OSError):
+            attachments.register(event, "MISC-001", payload, apply=True)
+    assert not attachments.list_attachments(events.load_event(event), "MISC-001")
+    originals = event / ".ctf" / "attachments"
+    blob, = originals.iterdir()
+    assert blob.read_text() == "harmless attachment"
+    registered = attachments.register(event, "MISC-001", payload, apply=True)
+    assert registered["attachment"]["version"] == 1
+    assert attachments.register(event, "MISC-001", payload, apply=True) == registered
+    (inbox / "paper-alias.txt").write_text("harmless attachment")
+    second = attachments.register(event, "MISC-001", {
+        "request_id": "paper-alias", "name": "paper-alias.txt", "expected_revision": 2,
+    }, apply=True)
+    assert second["attachment"]["sha256"] == registered["attachment"]["sha256"]
+    assert list(originals.iterdir()) == [blob]
+
+
+def test_unchanged_attachment_restores_missing_original_and_rejects_damage(event):
+    from ctf_agent import attachments
+
+    inbox = event / "challenges" / "MISC-001" / "files"
+    inbox.mkdir(parents=True)
+    (inbox / "note").write_bytes(b"original")
+    first = {"request_id": "one", "name": "note", "expected_revision": 1}
+    saved = attachments.register(event, "MISC-001", first, apply=True)
+    blob = event / ".ctf" / "attachments" / saved["attachment"]["sha256"]
+    blob.unlink()
+    repeat = {**first, "request_id": "two", "expected_revision": 2}
+    attachments.register(event, "MISC-001", repeat)
+    assert not blob.exists()
+    assert attachments.register(event, "MISC-001", repeat, apply=True)["revision"] == 2
+    assert blob.read_bytes() == b"original"
+    blob.write_bytes(b"damaged")
+    with pytest.raises(storage.WorkspaceError) as error:
+        attachments.register(event, "MISC-001", repeat, apply=True)
+    assert error.value.code == "corrupt_attachment"
+    assert blob.read_bytes() == b"damaged"

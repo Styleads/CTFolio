@@ -3,7 +3,8 @@
 import hashlib
 import json
 
-from .events import find_challenge, load_event
+from .attachments import list_attachments
+from .events import current, find_challenge, load_event, rules_for, work_revision
 from .models import mutation, utc_now
 from .storage import WorkspaceError, ensure_directory, read_record, sync_directory, write_record, writer_lock
 
@@ -105,32 +106,66 @@ def context(root, challenge_id):
     record = read_challenge(root, event, challenge_id)
     part = record["parts"][0]
     statuses = {entry["candidate_id"]: entry["result"] for entry in part["submissions"]}
+    revision = work_revision(event, challenge_id)
+    recent = record["checkpoints"][-1] if record["checkpoints"] else None
+    attempt = record["attempts"][-1] if record["attempts"] else None
+    if attempt:
+        activity = (
+            entry["at"] for entry in [*record["checkpoints"], *part["candidates"], *part["submissions"]]
+            if entry["attempt_id"] == attempt["id"]
+        )
+        attempt = {**attempt, "last_activity": max(activity, default=attempt["at"])}
     return {
         "event_id": event["event_id"],
-        "event_name": event["import"]["name"],
+        "event_name": current(event)["name"],
         "event_revision": event["revision"],
-        "rules": event["import"]["rules"],
+        "rules": rules_for(event, challenge),
+        "rule_details": {"event": current(event)["rules"], "challenge": challenge.get("rules", {})},
+        "flag_format": challenge.get("flag_format", current(event).get("flag_format")),
+        "work_revision": revision,
+        "attachments": list_attachments(event, challenge_id),
+        "hint_purchases": [
+            entry for entry in event.get("hint_purchases", {}).values()
+            if entry["challenge_id"] == challenge_id
+        ],
+        "recent_event_changes": [
+            {"revision": entry["revision"], "scopes": scopes}
+            for entry in event.get("updates", [])[-10:]
+            if (scopes := [
+                scope for scope in entry["scopes"]
+                if scope.partition("/")[0] in ("event", challenge_id)
+            ])
+        ],
         "challenge": challenge,
         "revision": record["revision"],
         "outcome": outcome(record),
-        "active_attempt": record["attempts"][-1] if record["attempts"] else None,
-        "latest_checkpoint": record["checkpoints"][-1] if record["checkpoints"] else None,
+        "active_attempt": attempt,
+        "latest_checkpoint": recent,
+        "checkpoint_stale": bool(recent and recent.get("work_revision", 1) != revision),
         "candidates": [
-            {"id": entry["id"], "state": statuses.get(entry["id"], "FOUND")}
+            {
+                "id": entry["id"],
+                "state": statuses.get(entry["id"], "FOUND" if entry["statement_revision"] == revision else "STALE"),
+            }
             for entry in part["candidates"][-10:]
         ],
         "candidate_count": len(part["candidates"]),
     }
 
 
-def apply_change(record, operation, raw):
+def apply_change(record, operation, raw, revision):
     now = utc_now()
     part = record["parts"][0]
     if operation == "begin":
-        if record["attempts"] and record["attempts"][-1]["client"] == raw["client"]:
+        if "reclaim_reason" in raw and not record["attempts"]:
+            raise WorkspaceError("attempt_conflict", "Start an attempt before requesting a reclaim.")
+        if record["attempts"] and record["attempts"][-1]["client"] == raw["client"] and "reclaim_reason" not in raw:
             raise WorkspaceError("attempt_exists", "This client already owns the active attempt. Use context.")
         attempt_id = f"A{len(record['attempts']) + 1:03d}"
-        record["attempts"].append({"id": attempt_id, "client": raw["client"], "at": now})
+        attempt = {"id": attempt_id, "client": raw["client"], "at": now}
+        if "reclaim_reason" in raw:
+            attempt.update({"reclaims": record["attempts"][-1]["id"], "reclaim_reason": raw["reclaim_reason"]})
+        record["attempts"].append(attempt)
         return {"attempt_id": attempt_id}
 
     if not record["attempts"] or any(
@@ -148,30 +183,43 @@ def apply_change(record, operation, raw):
             "kind": raw["kind"],
             "summary": raw["summary"],
             "sources": raw["sources"],
+            "work_revision": revision,
         })
         return {"evidence_id": evidence_id}
     if operation == "candidate":
         if part["confirmation"] is not None:
             raise WorkspaceError("result_conflict", "This challenge already has a confirmed answer.")
-        if any(entry["value"] == raw["value"] for entry in part["candidates"]):
+        matching = [entry for entry in part["candidates"] if entry["value"] == raw["value"]]
+        checked = raw.get("revalidate_candidate_id")
+        if checked is not None:
+            if (
+                not matching or matching[-1]["id"] != checked or matching[-1]["statement_revision"] == revision
+                or any(item["candidate_id"] == checked for item in part["submissions"])
+            ):
+                raise WorkspaceError("candidate_conflict", "Only a stale, unsubmitted candidate of the same value can be revalidated.")
+        elif matching:
             raise WorkspaceError("duplicate_candidate", "This exact candidate is already on record.")
         candidate_id = f"C{len(part['candidates']) + 1}"
         part["candidates"].append({
             "id": candidate_id,
             "value": raw["value"],
             "attempt_id": attempt_id,
-            "statement_revision": 1,
+            "statement_revision": revision,
+            **({"revalidates": checked} if checked is not None else {}),
             "at": now,
         })
         return {"candidate_id": candidate_id, "part_id": "P1", "state": "FOUND"}
 
     candidate_id = raw["candidate_id"]
-    if not any(entry["id"] == candidate_id for entry in part["candidates"]):
+    candidate = next((entry for entry in part["candidates"] if entry["id"] == candidate_id), None)
+    if candidate is None:
         raise WorkspaceError("unknown_candidate", "Candidate ID is absent from this challenge.")
     if part["confirmation"] is not None or any(
         entry["candidate_id"] == candidate_id for entry in part["submissions"]
     ):
         raise WorkspaceError("result_conflict", "A submission result is already recorded for this answer or task.")
+    if candidate["statement_revision"] != revision:
+        raise WorkspaceError("stale_candidate", "Review the current challenge inputs and revalidate the candidate first.")
     result = "ACCEPTED" if operation == "accept" else "REJECTED"
     submission_id = f"S{len(part['submissions']) + 1}"
     part["submissions"].append({
@@ -203,7 +251,9 @@ def change(root, challenge_id, operation, raw):
             return receipt["response"]
         if raw["expected_revision"] != record["revision"]:
             raise WorkspaceError("stale_revision", "Challenge changed. Refresh context before writing.")
-        result = apply_change(record, operation, raw)
+        if raw.get("expected_event_revision", 1) != event["revision"]:
+            raise WorkspaceError("stale_event_revision", "Event changed. Refresh context and pass the current event revision.")
+        result = apply_change(record, operation, raw, work_revision(event, challenge_id))
         record["revision"] += 1
         response = {"challenge_id": challenge_id, "revision": record["revision"], **result}
         record["receipts"][raw["request_id"]] = {"digest": digest, "response": response}

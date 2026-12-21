@@ -6,8 +6,8 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import challenges, doctor, environment, events, installation, reports
-from .models import CHALLENGE_ID, identifier
+from . import attachments, challenges, doctor, environment, events, installation, reports, updates
+from .models import string
 from .paths import discover_event, inventory, profile_roots
 from .storage import WorkspaceError, parse_json
 
@@ -41,6 +41,9 @@ def arguments():
         "doctor": "diagnose registration and inventory without writes",
         "profile": "show local XDG roots and available inventory",
         "init": "initialize an event from a typed JSON proposal on stdin",
+        "update": "preview or apply typed event changes",
+        "attachments": "preview or register an attachment from the challenge inbox",
+        "history": "read recent event audit metadata or a selected source revision",
         "context": "read the current challenge context",
         "solve": "start an attempt using a JSON request on stdin",
         "resume": "read context or start a new client attempt with --begin",
@@ -55,6 +58,10 @@ def arguments():
         common_flags(child)
         if command in ("register", "repair", "uninstall", "setup"):
             child.add_argument("--apply", action="store_true", help="apply the proposed changes")
+        if command in ("update", "attachments"):
+            child.add_argument("--apply", action="store_true", help="commit the proposed change")
+        if command == "history":
+            child.add_argument("--revision", type=int, help="show the selected private source and change details")
         if command == "register":
             child.add_argument("--client", action="append", choices=installation.CLIENTS)
         if command == "setup":
@@ -62,7 +69,7 @@ def arguments():
             child.add_argument("--tool", action="append", choices=environment.TOOLS)
             child.add_argument("--install", action="append", choices=environment.TOOLS)
             child.add_argument("--decline", action="append", choices=environment.TOOLS)
-        if command in ("context", "solve", "resume", "checkpoint", "candidate", "reject", "accept"):
+        if command in ("context", "solve", "resume", "checkpoint", "candidate", "reject", "accept", "attachments"):
             child.add_argument("challenge_id", metavar="CHALLENGE_ID")
         if command == "resume":
             mode = child.add_mutually_exclusive_group()
@@ -101,7 +108,13 @@ def run(args):
     root = discover_event(explicit)
     if args.command == "finish":
         return reports.finish(root), []
-    challenge_id = identifier(args.challenge_id, "challenge ID", CHALLENGE_ID)
+    if args.command == "update":
+        return updates.update(root, input_object(), args.apply), []
+    if args.command == "history":
+        return updates.history(root, args.revision), []
+    challenge_id = events.resolve_challenge(events.load_event(root), string(args.challenge_id, "challenge selector", 200))
+    if args.command == "attachments":
+        return attachments.register(root, challenge_id, input_object(), args.apply), []
     if args.command == "context" or (args.command == "resume" and not args.begin):
         result = challenges.context(root, challenge_id)
         if args.command == "resume" and args.brief:

@@ -7,3 +7,6 @@
 - Added deterministic walkthrough generation with protection for human edits.
 - Added previewable registration, repair and uninstall for Codex, Antigravity, Claude Code and OpenCode.
 - Added environment-specific tool inventory, scoped Arch package choices, read-only doctor checks and a shareable resume status summary.
+- Added previewable organizer updates, scoped rules, source history, corrections, attachment versions, and confirmed hint receipts.
+- Preserved Phase 1 and Phase 2 event data through lazy schema upgrades with private backups.
+- Added named challenge lookup, explicit attempt reclaim, and stale-work checks after event changes.

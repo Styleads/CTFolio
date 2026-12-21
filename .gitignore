@@ -10,3 +10,4 @@ walkthrough.md
 /challenges/
 **/challenges/*/flags.json
 **/challenges/*/.flags.json.*.tmp
+**/challenges/*/files/

@@ -1,28 +1,84 @@
-"""Initialize events and retrieve their immutable Phase 1 import."""
+"""Event markers, compatibility reads, and private schema backups."""
 
 from uuid import UUID, uuid4
 
-from .models import proposal, utc_now
-from .storage import WorkspaceError, ensure_directory, read_record, sync_directory, write_record, writer_lock
+from .models import proposal, rule_status, utc_now
+from .storage import (
+    WorkspaceError, atomic_write, ensure_directory, read_bytes, read_record, sync_directory,
+    write_record, writer_lock,
+)
 
-EVENT_SCHEMA = 1
+EVENT_SCHEMA = 2
 
 
 def load_event(root):
     marker = root / ".ctf"
     ensure_directory(marker)
     try:
-        event = read_record(marker / "event.json", EVENT_SCHEMA)
+        event = read_record(marker / "event.json", (1, EVENT_SCHEMA))
     except FileNotFoundError:
         raise WorkspaceError("missing_context", "The event marker is missing.") from None
     try:
         UUID(event["event_id"])
         proposal(event["import"])
-        if type(event["revision"]) is not int or event["revision"] != 1:
+        revision = event["revision"]
+        if type(revision) is not int:
             raise ValueError
+        if event["schema_version"] == 1:
+            if revision != 1:
+                raise ValueError
+        else:
+            proposal(event["current"])
+            if (
+                type(event["updates"]) is not list or revision != len(event["updates"]) + 1
+                or type(event["work_revisions"]) is not dict
+                or type(event["attachments"]) is not dict
+                or type(event["hint_purchases"]) is not dict
+            ):
+                raise ValueError
+            work = {}
+            ids = {entry["id"] for entry in event["current"]["challenges"]}
+            for number, update in enumerate(event["updates"], start=2):
+                response = update["response"]
+                if (
+                    update["revision"] != number or response["revision"] != number
+                    or response["event_id"] != event["event_id"]
+                    or type(response["stale_challenges"]) is not list
+                ):
+                    raise ValueError
+                for challenge_id in response["stale_challenges"]:
+                    if challenge_id not in ids:
+                        raise ValueError
+                    work[challenge_id] = number
+            if work != event["work_revisions"]:
+                raise ValueError
     except (KeyError, TypeError, ValueError, AttributeError, WorkspaceError):
         raise WorkspaceError("corrupt_data", "Invalid event record.") from None
     return event
+
+
+def current(event):
+    return event["current"] if event["schema_version"] == EVENT_SCHEMA else event["import"]
+
+
+def upgrade_record(event):
+    if event["schema_version"] == EVENT_SCHEMA:
+        return event
+    return {
+        **event, "schema_version": EVENT_SCHEMA, "current": proposal(event["import"]),
+        "updates": [], "work_revisions": {}, "attachments": {}, "hint_purchases": {},
+    }
+
+
+def backup_legacy(root):
+    marker = root / ".ctf"
+    path = marker / "event.v1.backup.json"
+    original = read_bytes(marker / "event.json")
+    try:
+        if read_bytes(path) != original:
+            raise WorkspaceError("backup_conflict", "An existing schema backup differs from the event marker.")
+    except FileNotFoundError:
+        atomic_write(path, original)
 
 
 def initialize(root, raw):
@@ -36,27 +92,57 @@ def initialize(root, raw):
     with writer_lock(marker):
         if marker_file.exists() or marker_file.is_symlink():
             event = load_event(root)
-            if event["import"] != imported:
-                raise WorkspaceError("event_exists", "This workspace already has a different import.")
+            if proposal(event["import"]) != imported:
+                raise WorkspaceError("event_exists", "This workspace has a different import. Use update to extend it.")
         else:
-            event = {
-                "schema_version": EVENT_SCHEMA,
-                "event_id": str(uuid4()),
-                "revision": 1,
-                "created_at": utc_now(),
-                "import": imported,
-            }
-            write_record(marker / "event.json", event)
+            event = upgrade_record({
+                "schema_version": 1, "event_id": str(uuid4()), "revision": 1,
+                "created_at": utc_now(), "import": imported,
+            })
+            write_record(marker_file, event)
     return {
-        "event_id": event["event_id"],
-        "revision": event["revision"],
-        "name": imported["name"],
+        "event_id": event["event_id"], "revision": event["revision"], "name": imported["name"],
         "challenge_ids": [entry["id"] for entry in imported["challenges"]],
     }
 
 
 def find_challenge(event, challenge_id):
-    for entry in event["import"]["challenges"]:
+    for entry in current(event)["challenges"]:
         if entry["id"] == challenge_id:
             return entry
     raise WorkspaceError("unknown_challenge", "Challenge ID is absent from this event.")
+
+
+def resolve_challenge(event, selector):
+    challenges = current(event)["challenges"]
+    for entry in challenges:
+        if entry["id"] == selector:
+            return entry["id"]
+    platform_matches = [entry["id"] for entry in challenges if entry.get("platform_id") == selector]
+    if platform_matches:
+        return platform_matches[0]
+    key = selector.strip().casefold()
+    matches = [
+        entry["id"] for entry in challenges
+        if any(name.strip().casefold() == key for name in (entry["title"], *entry.get("aliases", ())))
+    ]
+    if len(matches) > 1:
+        raise WorkspaceError("ambiguous_challenge", "Multiple challenges match. Use an explicit challenge ID.")
+    if not matches:
+        raise WorkspaceError("unknown_challenge", "Challenge is absent from this event.")
+    return matches[0]
+
+
+def rules_for(event, challenge):
+    inherited = {key: rule_status(value) for key, value in current(event)["rules"].items()}
+    scoped = {key: rule_status(value) for key, value in challenge.get("rules", {}).items()}
+    for key, status in scoped.items():
+        parent = inherited.get(key)
+        if parent == "prohibited" or (parent == "conditional" and status == "allowed"):
+            continue
+        inherited[key] = status
+    return inherited
+
+
+def work_revision(event, challenge_id):
+    return event.get("work_revisions", {}).get(challenge_id, 1)

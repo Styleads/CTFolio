@@ -1,4 +1,4 @@
-"""Require explicit review when the Phase 1 distribution contents change."""
+"""Require explicit review when the distribution contents change."""
 
 import argparse
 import tarfile
@@ -9,8 +9,9 @@ from zipfile import ZipFile
 MODULES = {
     "__init__.py", "__main__.py", "challenges.py", "cli.py", "events.py",
     "models.py", "paths.py", "reports.py", "storage.py", "doctor.py", "environment.py", "installation.py",
+    "attachments.py", "updates.py",
 }
-SKILLS = {"ctf-init", "ctf-solve", "ctf-resume", "ctf-accept", "ctf-reject", "ctf-finish", "ctf-doctor", "ctf-setup"}
+SKILLS = {"ctf-init", "ctf-solve", "ctf-resume", "ctf-accept", "ctf-reject", "ctf-finish", "ctf-doctor", "ctf-setup", "ctf-update"}
 EGG_INFO = {"PKG-INFO", "SOURCES.txt", "entry_points.txt", "top_level.txt", "dependency_links.txt", "requires.txt"}
 DIST_INFO = {"METADATA", "RECORD", "WHEEL", "entry_points.txt", "top_level.txt", "licenses/LICENSE"}
 

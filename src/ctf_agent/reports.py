@@ -4,7 +4,8 @@ import hashlib
 import string
 
 from .challenges import outcome, read_challenge
-from .events import load_event
+from .events import current, load_event, rules_for, work_revision
+from .models import rule_status
 from .storage import WorkspaceError, atomic_write, read_bytes, writer_lock
 
 HEADER = b"<!-- CTfolio generated sha256="
@@ -30,24 +31,30 @@ def block(value):
 
 
 def render(event, records):
-    title = inline(event["import"]["name"])
+    title = inline(current(event)["name"])
     sections = [f"# {title} walkthrough", "Private event record", "## Challenges"]
     for challenge, record in records:
         challenge_id = challenge["id"]
-        sections.append(f"- [{challenge_id}](#{challenge_id.lower()}) · {inline(challenge['title'])} · {outcome(record)}")
+        allowed = rules_for(event, challenge).get("private_reporting") == "allowed"
+        detail = f"{inline(challenge['title'])} · {outcome(record)}" if allowed else "Private reporting restricted"
+        sections.append(f"- [{challenge_id}](#{challenge_id.lower()}) · {detail}")
     for challenge, record in records:
         challenge_id = challenge["id"]
+        if rules_for(event, challenge).get("private_reporting") != "allowed":
+            sections.extend([f"## {challenge_id}", "Private reporting is restricted for this challenge."])
+            continue
         sections.extend([
             f"## {challenge_id}",
             inline(challenge["title"]),
             f"Outcome **{outcome(record)}**",
             "### Statement",
-            block(challenge["statement"]),
+            block(challenge["statement"] or "No statement was supplied."),
         ])
         if record["checkpoints"]:
             sections.append("### Checkpoints")
             for entry in record["checkpoints"]:
-                sections.extend([f"{entry['id']} · {entry['attempt_id']}", block(entry["summary"])])
+                stale = " · STALE" if entry.get("work_revision", 1) != work_revision(event, challenge_id) else ""
+                sections.extend([f"{entry['id']} · {entry['attempt_id']}{stale}", block(entry["summary"])])
                 if entry["sources"]:
                     sections.append(block("\n".join(entry["sources"])))
         submissions = record["parts"][0]["submissions"]
@@ -64,11 +71,11 @@ def finish(root):
     load_event(root)
     with writer_lock(root / ".ctf"):
         event = load_event(root)
-        if event["import"]["rules"]["private_reporting"] != "allowed":
+        if rule_status(current(event)["rules"]["private_reporting"]) != "allowed":
             raise WorkspaceError("action_denied", "Private reporting requires an explicit allowed rule.")
         records = [
             (entry, read_challenge(root, event, entry["id"]))
-            for entry in event["import"]["challenges"]
+            for entry in current(event)["challenges"]
         ]
         body = render(event, records)
         rendered = HEADER + hashlib.sha256(body).hexdigest().encode("ascii") + b" -->\n\n" + body

@@ -51,7 +51,7 @@ If a write is interrupted, rerun the same request with its original request ID a
 
 ## Preview scope
 
-The preview accepts structured proposals and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. Automatic extraction, organizer corrections, attachment tracking, multipart results, scoring, official snapshots, sanitized exports, and migrations come in later phases. [Setup and diagnostics](docs/commands.md)
+The preview accepts structured proposals and organizer updates, preserves registered attachment versions, and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. The coding client can prepare a typed proposal from supplied material. Multipart results, scoring, official snapshots, and sanitized exports come in later phases. [Setup and diagnostics](docs/commands.md)
 
 ## Develop
 

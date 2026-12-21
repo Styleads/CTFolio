@@ -2,7 +2,7 @@
 
 from .challenges import read_challenge
 from .environment import stale_tools
-from .events import load_event
+from .events import current, load_event
 from .installation import registration
 from .paths import discover_event, inventory
 from .storage import WorkspaceError
@@ -24,7 +24,7 @@ def diagnose(explicit):
         root = discover_event(explicit)
         data = load_event(root)
         event = {"root": str(root), "revision": data["revision"], "challenges_checked": 0}
-        for challenge in data["import"]["challenges"]:
+        for challenge in current(data)["challenges"]:
             try:
                 read_challenge(root, data, challenge["id"])
                 event["challenges_checked"] += 1

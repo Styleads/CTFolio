@@ -64,7 +64,8 @@ def read_record(path, version):
     result = parse_json(read_bytes(path), "corrupt_data")
     if type(result) is not dict or type(result.get("schema_version")) is not int:
         raise WorkspaceError("corrupt_data", f"Missing schema version in {path.name}.")
-    if result["schema_version"] != version:
+    supported = version if isinstance(version, tuple) else (version,)
+    if result["schema_version"] not in supported:
         raise WorkspaceError(
             "unsupported_schema", f"Unsupported {path.name} schema. Use a compatible CTfolio installation."
         )
