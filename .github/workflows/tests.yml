@@ -1,0 +1,38 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  offline-core:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test and build requirements
+        run: python -m pip install 'pytest>=8' 'build>=1.2'
+      - name: Run tests
+        run: python -m pytest
+      - name: Build and inspect archives
+        run: |
+          python -m build
+          python scripts/check_dist.py dist
+      - name: Verify the installed launcher outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/ctfolio-wheel"
+          "$RUNNER_TEMP/ctfolio-wheel/bin/python" -m pip install --no-deps dist/*.whl
+          "$RUNNER_TEMP/ctfolio-wheel/bin/ctf-agent" --version
+          mkdir "$RUNNER_TEMP/ctfolio-smoke"
+          cd "$RUNNER_TEMP/ctfolio-smoke"
+          CTFOLIO_TEST_LAUNCHER="$RUNNER_TEMP/ctfolio-wheel/bin/ctf-agent" \
+            python -m pytest -c /dev/null --rootdir "$PWD" "$GITHUB_WORKSPACE/tests/test_workflow.py"

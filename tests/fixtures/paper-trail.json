@@ -1,0 +1,16 @@
+{
+  "name": "Paper Trail",
+  "timezone": "Asia/Kolkata",
+  "rules": {"ai_assistance": "allowed", "private_reporting": "allowed"},
+  "source": {
+    "label": "brief-v1",
+    "text": "paper trail / India\nwe submit ourselves. AI assistance and private notes allowed.\nWhere was this? osint / 100 / check the demo map\nTwo envelopes (misc) P1 + P2 mentioned\nForensics: Archive inventory / 25 / Count the listed documents.\nPoster - steg. Inspect the supplied poster. File coming later.\nUnsorted notes - misc - put these notes in order\nstarting balance 300; hint available for 50"
+  },
+  "challenges": [
+    {"id": "OSINT-001", "title": "Where was this?", "category": "osint", "statement": "Check the demo map for the label.", "points": 100},
+    {"id": "MISC-001", "title": "Two envelopes", "category": "misc", "statement": "Read the two envelopes."},
+    {"id": "FORENSICS-001", "title": "Archive inventory", "category": "forensics", "statement": "Count the listed documents.", "points": 25},
+    {"id": "STEG-001", "title": "Poster", "category": "steg", "statement": "Inspect the supplied poster. File coming later."},
+    {"id": "MISC-002", "title": "Unsorted notes", "category": "misc", "statement": "Put these notes in order."}
+  ]
+}

@@ -1,0 +1,128 @@
+"""Plain terminal and JSON entry points for the offline helper."""
+
+import argparse
+import json
+import sys
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+from . import challenges, events, reports
+from .models import CHALLENGE_ID, identifier
+from .paths import discover_event, inventory, profile_roots
+from .storage import WorkspaceError, parse_json
+
+ENVELOPE_SCHEMA = 1
+MAX_INPUT_BYTES = 512 * 1024
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, _message):
+        raise WorkspaceError("invalid_arguments", "Invalid arguments. See ctf-agent --help.")
+
+
+def common_flags(parser):
+    parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output a JSON envelope")
+    parser.add_argument("--event", type=Path, default=argparse.SUPPRESS, help="use an explicit event root")
+
+
+def arguments():
+    parser = Parser(prog="ctf-agent", description="Offline CTfolio workspace helper")
+    common_flags(parser)
+    try:
+        parser.add_argument("--version", action="version", version=version("ctfolio"))
+    except PackageNotFoundError:
+        pass
+    commands = parser.add_subparsers(dest="command", required=True)
+    descriptions = {
+        "profile": "show local XDG roots and available inventory",
+        "init": "initialize an event from a typed JSON proposal on stdin",
+        "context": "read the current challenge context",
+        "solve": "start an attempt using a JSON request on stdin",
+        "resume": "read context or start a new client attempt with --begin",
+        "checkpoint": "save a finding from a JSON request on stdin",
+        "candidate": "store a private candidate from JSON on stdin",
+        "reject": "record a player-confirmed rejection",
+        "accept": "record a player-confirmed acceptance",
+        "finish": "generate a private walkthrough",
+    }
+    for command, description in descriptions.items():
+        child = commands.add_parser(command, help=description)
+        common_flags(child)
+        if command not in ("profile", "init", "finish"):
+            child.add_argument("challenge_id", metavar="CHALLENGE_ID")
+        if command == "resume":
+            child.add_argument("--begin", action="store_true", help="start a new client attempt from JSON on stdin")
+    return parser
+
+
+def input_object():
+    if sys.stdin.isatty():
+        raise WorkspaceError("invalid_input", "Supply a JSON request on stdin.")
+    raw = sys.stdin.buffer.read(MAX_INPUT_BYTES + 1)
+    if len(raw) > MAX_INPUT_BYTES:
+        raise WorkspaceError("invalid_input", "The request exceeds the 512 KiB input limit.")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        raise WorkspaceError("invalid_input", "Expected UTF-8 JSON.") from None
+    return parse_json(text, "invalid_input")
+
+
+def run(args):
+    explicit = getattr(args, "event", None)
+    if args.command == "profile":
+        tools, warnings = inventory()
+        roots = {key: str(path) for key, path in profile_roots().items()}
+        return {"roots": roots, "tools": tools}, warnings
+    if args.command == "init":
+        return events.initialize(explicit.resolve() if explicit is not None else Path.cwd(), input_object()), []
+    root = discover_event(explicit)
+    if args.command == "finish":
+        return reports.finish(root), []
+    challenge_id = identifier(args.challenge_id, "challenge ID", CHALLENGE_ID)
+    if args.command == "context" or (args.command == "resume" and not args.begin):
+        result = challenges.context(root, challenge_id)
+        result["tools"], warnings = inventory()
+        return result, warnings
+    operation = "begin" if args.command in ("solve", "resume") else args.command
+    return challenges.change(root, challenge_id, operation, input_object()), []
+
+
+def print_plain(data, prefix=""):
+    for key, value in data.items():
+        label = key.replace("_", " ")
+        if isinstance(value, (dict, list)):
+            value = json.dumps(value, ensure_ascii=True)
+        elif isinstance(value, str):
+            value = json.dumps(value, ensure_ascii=True)[1:-1]
+        elif value is None:
+            value = "unknown"
+        print(f"{prefix}{label}: {value}")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    emit_json = "--json" in argv
+    envelope = {"ok": False, "schema_version": ENVELOPE_SCHEMA, "data": None, "warnings": [], "error": None}
+    try:
+        args = arguments().parse_args(argv)
+        emit_json = getattr(args, "json", False)
+        envelope["data"], envelope["warnings"] = run(args)
+        envelope["ok"] = True
+    except WorkspaceError as exc:
+        envelope["error"] = {"code": exc.code, "message": str(exc)}
+    except OSError as exc:
+        code = "access_denied" if isinstance(exc, PermissionError) else "io_error"
+        envelope["error"] = {"code": code, "message": "The requested workspace operation could not access storage."}
+    except (KeyError, TypeError, ValueError, IndexError):
+        envelope["error"] = {"code": "corrupt_data", "message": "A stored record has an invalid structure."}
+    if emit_json:
+        print(json.dumps(envelope, ensure_ascii=True))
+    elif envelope["ok"]:
+        print_plain(envelope["data"])
+        for warning in envelope["warnings"]:
+            print(warning["message"], file=sys.stderr)
+    else:
+        error = envelope["error"]
+        print(f"{error['code']}: {error['message']}", file=sys.stderr)
+    return 0 if envelope["ok"] else 1
