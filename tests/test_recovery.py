@@ -317,3 +317,62 @@ def test_same_profile_revision_with_different_contributions_conflicts(event):
     with pytest.raises(storage.WorkspaceError) as error:
         learning.sync_aggregates(state["event_id"], snapshot)
     assert error.value.code == "profile_conflict"
+
+
+def test_finish_preserves_existing_snapshot_edits(event):
+    archive = event / ".ctf" / "walkthrough.v1.md"
+    archive.write_text("Player notes")
+    with pytest.raises(storage.WorkspaceError, match="contains edits"):
+        reports.finish(event)
+    assert archive.read_text() == "Player notes"
+
+
+def test_finish_checks_all_originals_and_stales_prior_work(event):
+    from ctf_agent import attachments
+
+    challenges.change(event, "MISC-001", "begin", {
+        "request_id": "start", "expected_revision": 0, "client": "manual",
+    })
+    challenges.change(event, "MISC-001", "candidate", {
+        "request_id": "candidate", "expected_revision": 1, "client": "manual",
+        "attempt_id": "A001", "value": "PRIVATE_SENTINEL",
+    })
+    inbox = event / "challenges" / "MISC-001" / "files"
+    inbox.mkdir()
+    for revision in (1, 2):
+        (inbox / "item").write_text(str(revision))
+        response = attachments.register(event, "MISC-001", {
+            "request_id": f"file-{revision}", "expected_revision": revision, "name": "item",
+        }, apply=True)
+        if revision == 1:
+            assert challenges.context(event, "MISC-001")["candidates"][0]["state"] == "STALE"
+            original = event / ".ctf" / "attachments" / response["attachment"]["sha256"]
+    original.unlink()
+    assert reports.finish(event)["incomplete"]
+    assert "Missing or damaged" in (event / "walkthrough.md").read_text()
+
+
+def test_profile_rejects_private_text_in_snapshot_labels(event):
+    from ctf_agent import learning
+
+    reports.finish(event)
+    state = storage.read_record(event / ".ctf" / "finish.json", 1)
+    snapshot = state["snapshots"][0]
+    snapshot["revision"] += 1
+    snapshot["rows"][0]["category"] = "PRIVATE_SENTINEL"
+    with pytest.raises(storage.WorkspaceError) as error:
+        learning.sync_aggregates(state["event_id"], snapshot)
+    assert error.value.code == "corrupt_data"
+
+
+def test_finish_rejects_inconsistent_personal_credit(event):
+    challenges.change(event, "MISC-001", "accept", {
+        "request_id": "team", "expected_revision": 0, "client": "manual",
+        "confirmed": True, "contribution": "TEAMMATE", "feedback": "Confirmed",
+    })
+    path = event / "challenges" / "MISC-001" / "flags.json"
+    record = storage.read_record(path, 2)
+    record["parts"][0]["confirmation"]["contribution"] = "SELF"
+    storage.write_record(path, record)
+    assert reports.finish(event)["incomplete"]
+    assert "UNVERIFIED" in (event / "walkthrough.md").read_text()

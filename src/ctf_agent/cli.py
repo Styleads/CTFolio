@@ -17,6 +17,9 @@ MAX_INPUT_BYTES = 512 * 1024
 
 
 class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, allow_abbrev=False, **kwargs)
+
     def error(self, _message):
         raise WorkspaceError("invalid_arguments", "Invalid arguments. See ctf-agent --help.")
 
@@ -138,17 +141,28 @@ def run(args):
                 raise WorkspaceError("finish_pending", "Finish the event before reviewing lessons.")
             return learning.decide(root, event, state["snapshots"][-1], None, []), []
         raw = input_object()
+        if not isinstance(raw, dict):
+            raise WorkspaceError("invalid_input", "Supply a lesson decision object.")
         events.load_event(root)
         with writer_lock(root / ".ctf"):
             event = events.load_event(root)
             state = read_finish(root, event)
             if not state or not state["snapshots"]:
                 raise WorkspaceError("finish_pending", "Finish the event before reviewing lessons.")
-            answers = [
-                entry["value"] for item in events.current(event)["challenges"] for practice in (False, True)
-                for entry in challenges.entries(challenges.read_challenge(root, event, item["id"], practice), "candidates")
-            ]
-            return learning.decide(root, event, state["snapshots"][-1], raw, answers), []
+            snapshot = state["snapshots"][-1]
+            answers = []
+            if raw.get("decision") == "approve":
+                if snapshot["event_revision"] != event["revision"]:
+                    raise WorkspaceError("stale_revision", "Rerun finish after organizer corrections before approval.")
+                for item in events.current(event)["challenges"]:
+                    key = item["id"]
+                    live = challenges.read_challenge(root, event, key)
+                    if snapshot["challenge_revisions"].get(key) != live["revision"]:
+                        raise WorkspaceError("stale_record", "Restore missing records and rerun finish before approval.")
+                    practice = challenges.read_challenge(root, event, key, practice=True)
+                    for record in (live, practice):
+                        answers.extend(entry["value"] for entry in challenges.entries(record, "candidates"))
+            return learning.decide(root, event, snapshot, raw, answers), []
     if args.command in ("triage", "status"):
         return workflow.overview(root, triage=args.command == "triage")
     if args.command == "finish":

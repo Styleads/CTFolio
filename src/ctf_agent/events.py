@@ -2,7 +2,7 @@
 
 from uuid import UUID, uuid4
 
-from .models import proposal, rule_status, utc_now
+from .models import attachment_name, integer, proposal, rule_status, utc_now
 from .storage import (
     WorkspaceError, atomic_write, ensure_directory, read_bytes, read_record, sync_directory,
     write_record, writer_lock,
@@ -37,6 +37,8 @@ def load_event(root):
             ):
                 raise ValueError
             work = {}
+            purchases = {}
+            attachments = {}
             ids = {entry["id"] for entry in event["current"]["challenges"]}
             for number, update in enumerate(event["updates"], start=2):
                 response = update["response"]
@@ -46,13 +48,35 @@ def load_event(root):
                     or type(response["stale_challenges"]) is not list
                 ):
                     raise ValueError
+                if "attachment" in response:
+                    info = response["attachment"]
+                    name = attachment_name(info["name"])
+                    key, separator, filename = update["scopes"][0].partition("/attachments/")
+                    if key not in ids or not separator or filename != name:
+                        raise ValueError
+                    versions = attachments.setdefault(key, {}).setdefault(name, [])
+                    if info["version"] != len(versions) + 1 or not isinstance(info["sha256"], str):
+                        raise ValueError
+                    versions.append(info)
+                else:
+                    for change in response["changes"]:
+                        key, separator, receipt = change["scope"].partition("/purchases/")
+                        if not separator:
+                            continue
+                        purchase = change["after"]
+                        if (key not in ids or purchase["challenge_id"] != key
+                                or purchase["receipt_id"] != receipt or change["before"] != purchases.get(receipt)):
+                            raise ValueError
+                        integer(purchase["cost"], "confirmed hint cost")
+                        purchases[receipt] = purchase
                 for challenge_id in response["stale_challenges"]:
                     if challenge_id not in ids:
                         raise ValueError
                     work[challenge_id] = number
-            if work != event["work_revisions"]:
+            if (work != event["work_revisions"] or purchases != event["hint_purchases"]
+                    or attachments != event["attachments"]):
                 raise ValueError
-    except (KeyError, TypeError, ValueError, AttributeError, WorkspaceError):
+    except (KeyError, IndexError, TypeError, ValueError, AttributeError, WorkspaceError):
         raise WorkspaceError("corrupt_data", "Invalid event record.") from None
     return event
 

@@ -152,7 +152,7 @@ def apply_changes(event, raw):
             deltas = update_challenge(challenge, change["set"])
             differences.extend(deltas)
             if any(
-                item["before"] != item["after"] and item["scope"].rsplit("/", 1)[1] in ("statement", "flag_format", "dependencies")
+                item["before"] != item["after"] and item["scope"].rsplit("/", 1)[1] in ("statement", "flag_format", "dependencies", "attachments")
                 for item in deltas
             ):
                 stale.add(selected)

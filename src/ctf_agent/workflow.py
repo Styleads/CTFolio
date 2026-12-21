@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import datetime
 
 from .attachments import list_attachments
-from .challenges import candidate_views, effective_submissions, outcome, read_challenge, work_state
+from .challenges import candidate_views, effective_submissions, outcome, read_challenge, read_live, work_state
 from .events import current, find_challenge, load_event, rules_for, work_revision
 from .finish_state import read_finish, require_live
 from .models import utc_now
@@ -88,7 +88,7 @@ def overview(root, triage=False):
     event = load_event(root)
     state = current(event)
     finish = read_finish(root, event)
-    items = [(challenge, read_challenge(root, event, challenge["id"])) for challenge in state["challenges"]]
+    items = [(challenge, read_live(root, event, challenge["id"], finish)) for challenge in state["challenges"]]
     results = {challenge["id"]: outcome(record) for challenge, record in items}
     now = utc_now()
     remaining = None if not state.get("ends_at") else max(0, seconds_since(now, state["ends_at"]))
@@ -145,7 +145,9 @@ def review(root, challenge_id, comparison=False, expected_event=None, expected_c
     challenge = find_challenge(event, challenge_id)
     if practice:
         require_live(root, event, practice=True)
-    record = read_challenge(root, event, challenge_id, practice)
+        record = read_challenge(root, event, challenge_id, practice=True)
+    else:
+        record = read_live(root, event, challenge_id, read_finish(root, event))
     revision = work_revision(event, challenge_id)
     revisions = {"event_revision": event["revision"], "revision": record["revision"]}
     if comparison:

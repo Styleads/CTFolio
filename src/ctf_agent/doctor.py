@@ -1,8 +1,9 @@
 """Read-only diagnostics for registrations, inventory, and optional event markers."""
 
-from .challenges import read_challenge
+from .challenges import read_live
 from .environment import stale_tools
 from .events import current, load_event
+from .finish_state import read_finish
 from .installation import registration
 from .paths import discover_event, inventory
 from .storage import WorkspaceError
@@ -23,14 +24,17 @@ def diagnose(explicit):
     try:
         root = discover_event(explicit)
         data = load_event(root)
+        state = read_finish(root, data)
         event = {"root": str(root), "revision": data["revision"], "challenges_checked": 0}
         for challenge in current(data)["challenges"]:
             try:
-                read_challenge(root, data, challenge["id"])
+                read_live(root, data, challenge["id"], state)
                 event["challenges_checked"] += 1
             except (WorkspaceError, OSError) as exc:
                 code = exc.code if isinstance(exc, WorkspaceError) else "access_denied"
-                warnings.append({"code": code, "message": f"Could not read the record for {challenge['id']}."})
+                warnings.append({"code": code, "message": (
+                    f"Check {challenge['id']} against a matching backup. Adapter repair cannot restore event records."
+                )})
     except WorkspaceError as exc:
         if explicit is not None or exc.code != "missing_context":
             warnings.append({"code": exc.code, "message": str(exc)})

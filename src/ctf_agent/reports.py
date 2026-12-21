@@ -9,11 +9,11 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from .attachments import list_attachments
-from .challenges import candidate_views, effective_submissions, outcome, paths, read_challenge
+from .challenges import candidate_views, effective_submissions, outcome, paths, read_challenge, read_live
 from .events import current, load_event, rules_for, work_revision
 from .finish_state import read_finish
 from .learning import sync_aggregates
-from .models import rule_status, utc_now
+from .models import CATEGORIES, rule_status, utc_now
 from .storage import WorkspaceError, atomic_write, ensure_directory, read_bytes, read_record, regular_fd, sync_directory, write_record, writer_lock
 from .updates import digest
 from .workflow import score
@@ -23,7 +23,6 @@ TEMPLATE = 1
 PERSONAL = {"SELF", "AI_ASSISTED", "COLLABORATIVE"}
 CREDIT = PERSONAL | {"TEAMMATE", "UNKNOWN"}
 OUTCOMES = ("SOLVED", "PARTIAL", "UNSOLVED", "UNATTEMPTED", "UNVERIFIED")
-CATEGORIES = {"crypto", "forensics", "misc", "osint", "pwn", "rev", "reverse", "steg", "web"}
 
 
 def printable(value, *, multiline):
@@ -90,7 +89,8 @@ def audit(root, event, challenge, record):
     attachments = list_attachments(event, challenge_id)
     if set(challenge.get("attachments", ())) - {info["name"] for info in attachments}:
         issues.append("Expected attachments remain unregistered")
-    for version in attachments:
+    versions = event.get("attachments", {}).get(challenge_id, {}).values()
+    for version in (item for history in versions for item in history):
         sha = version["sha256"]
         try:
             if not re.fullmatch(r"[0-9a-f]{64}", sha):
@@ -176,7 +176,7 @@ def cache_section(directory, checksum, render):
         raise WorkspaceError("section_conflict", "A private cached section was edited or damaged.") from None
 
 
-def collect(root, event, cache, include_answers, previous_revisions):
+def collect(root, event, cache, include_answers, state):
     rows, sections, readable, revisions, proposals = [], [], [], {}, set()
     incomplete = False
     for challenge in current(event)["challenges"]:
@@ -185,11 +185,7 @@ def collect(root, event, cache, include_answers, previous_revisions):
         record = None
         issues = []
         try:
-            record = read_challenge(root, event, key)
-            previous_revision = previous_revisions.get(key)
-            if previous_revision is not None and record["revision"] < previous_revision:
-                record = None
-                raise WorkspaceError("stale_record", "The live challenge record predates the last snapshot.")
+            record = read_live(root, event, key, state)
             readable.append((challenge, record))
         except (WorkspaceError, OSError):
             issues.append("Challenge record unavailable. Check the original before relying on this report.")
@@ -207,7 +203,11 @@ def collect(root, event, cache, include_answers, previous_revisions):
         row = {
             "id": key, "title": challenge["title"], "category": category(challenge), "points": challenge["points"],
             "outcome": outcome(record) if record else "UNVERIFIED", "contribution": contribution(record) if record else [],
-            "shareable": rules.get("external_sharing") == "allowed" and "publication_embargo" not in rules,
+            "shareable": (
+                rules.get("external_sharing") == "allowed"
+                and rules.get("disclosure", "allowed") == "allowed"
+                and "publication_embargo" not in rules
+            ),
             "attempts": len(record["attempts"]) if record else 0,
         }
         rows.append(row)
@@ -233,12 +233,14 @@ def counts(rows):
 
 def practice_sections(root, event):
     result, answers = [], []
+    readable = True
     for challenge in current(event)["challenges"]:
         key = challenge["id"]
         allowed = rules_for(event, challenge).get("private_reporting") == "allowed"
         try:
             record = read_challenge(root, event, key, practice=True)
         except (WorkspaceError, OSError):
+            readable = False
             if allowed:
                 result.append(f"### {key} practice\n\nPractice record unavailable.")
             continue
@@ -251,7 +253,7 @@ def practice_sections(root, event):
         for item in record["checkpoints"]:
             lines.extend([item["id"], block(item["summary"])])
         result.append("\n\n".join(lines))
-    return result, answers
+    return result, answers, readable
 
 
 def assemble(event, snapshot, sections, practice):
@@ -371,7 +373,7 @@ def finish(root, *, draft=False, redacted=False, include_answers=False):
         prior = state["snapshots"][-1] if state and state["snapshots"] else None
         previous_revisions = prior["challenge_revisions"] if prior else {}
         rows, sections, readable, revisions, proposals, incomplete = collect(
-            root, event, cache, include_answers, previous_revisions,
+            root, event, cache, include_answers, state,
         )
         cutoff = state["cutoff"] if state else None
         audit_notes = []
@@ -406,12 +408,12 @@ def finish(root, *, draft=False, redacted=False, include_answers=False):
         if any(row.get("restricted") for row in rows):
             local.update({"value": None, "complete": False, "known_earned": None,
                           "unknown_awards": [], "hint_charges": None})
-        practice, practice_answers = practice_sections(root, event) if state else ([], [])
+        practice, practice_answers, practice_readable = practice_sections(root, event) if state else ([], [], True)
         body = assemble(event, snapshot, sections, practice)
         if state and not same and not degraded:
             # Keep a private copy of the initial output for each event snapshot.
             archive = root / ".ctf" / f"walkthrough.v{snapshot['revision']}.md"
-            atomic_write(archive, generated(assemble(event, snapshot, sections, [])))
+            save_report(archive, assemble(event, snapshot, sections, []), previous_report(archive))
             state["snapshots"].append(snapshot)
             write_record(finish_path, state)
         save_report(path, body, previous)
@@ -422,7 +424,9 @@ def finish(root, *, draft=False, redacted=False, include_answers=False):
             known_answers = practice_answers + [
                 candidate["value"] for _, record in readable for part in record["parts"] for candidate in part["candidates"]
             ]
-            if any(value.strip() and value.strip().encode() in safe for value in known_answers):
+            if not practice_readable or None in revisions.values():
+                result["redaction_warning"] = "Some candidate records could not be checked. The redacted copy was left untouched."
+            elif any(value.strip() and value.strip().encode() in safe for value in known_answers):
                 result["redaction_warning"] = "A known candidate overlaps the redacted text. The redacted copy was left untouched."
             else:
                 save_redacted(redacted_path, redaction_receipt, safe, previous_redacted)

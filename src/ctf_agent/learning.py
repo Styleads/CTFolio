@@ -8,7 +8,7 @@ from contextlib import closing
 from uuid import UUID, uuid5
 
 from .installation import directories
-from .models import fields, invalid, list_of, string
+from .models import CATEGORIES, CONTRIBUTIONS, fields, invalid, list_of, string
 from .paths import profile_roots
 from .storage import (
     WorkspaceError, atomic_write, parse_json, read_bytes, read_record, regular_fd, sync_directory, write_record, writer_lock,
@@ -37,11 +37,19 @@ SCHEMA = 1
 
 
 def sync_aggregates(event_id, snapshot):
-    contributions = [
-        (event_id, str(uuid5(UUID(event_id), row["id"])), row["category"],
-         row["outcome"], ",".join(row["contribution"]))
-        for row in snapshot["rows"] if "outcome" in row and row["outcome"] != "UNVERIFIED"
-    ]
+    contributions = []
+    for row in snapshot["rows"]:
+        if "outcome" not in row or row["outcome"] == "UNVERIFIED":
+            continue
+        if (row.get("category") not in (*CATEGORIES, "other")
+                or row["outcome"] not in ("SOLVED", "PARTIAL", "UNSOLVED", "UNATTEMPTED")
+                or not isinstance(row.get("contribution"), list)
+                or any(label not in CONTRIBUTIONS for label in row["contribution"])):
+            raise WorkspaceError("corrupt_data", "Invalid profile labels in event snapshot.")
+        contributions.append((
+            event_id, str(uuid5(UUID(event_id), row["id"])), row["category"],
+            row["outcome"], ",".join(row["contribution"]),
+        ))
     fingerprint = digest([snapshot["input"], sorted(contributions)])
     directory = profile_roots()["data"]
     directories(directory, create=True)

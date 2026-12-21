@@ -13,6 +13,7 @@ ATTEMPT_ID = re.compile(r"A[0-9]{3,}")
 CANDIDATE_ID = re.compile(r"C[1-9][0-9]*")
 PART_ID = re.compile(r"P[1-9][0-9]{0,7}")
 SUBMISSION_ID = re.compile(r"S[1-9][0-9]*")
+CATEGORIES = {"crypto", "forensics", "misc", "osint", "pwn", "rev", "reverse", "steg", "web"}
 CONTRIBUTIONS = ("SELF", "AI_ASSISTED", "TEAMMATE", "COLLABORATIVE", "UNKNOWN")
 KINDS = ("observation", "failed_approach", "blocker", "next_step", "review")
 BLOCKERS = ("MISSING_INPUT", "TOOL_UNAVAILABLE", "SCOPE_UNCLEAR", "CLIENT_RESTRICTION",

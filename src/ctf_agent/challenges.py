@@ -6,8 +6,8 @@ from datetime import datetime
 
 from .attachments import list_attachments
 from .events import current, find_challenge, load_event, rules_for, work_revision
-from .finish_state import require_live
-from .models import mutation, utc_now
+from .finish_state import read_finish, require_live
+from .models import CONTRIBUTIONS, KINDS, mutation, utc_now
 from .storage import WorkspaceError, atomic_write, ensure_directory, read_bytes, read_record, sync_directory, write_record, writer_lock
 
 CHALLENGE_SCHEMA = 2
@@ -37,6 +37,15 @@ def read_challenge(root, event, challenge_id, practice=False):
             "receipts": {},
         }
     validate_record(record, event, challenge_id)
+    return record
+
+
+def read_live(root, event, challenge_id, state):
+    record = read_challenge(root, event, challenge_id)
+    if state and state["snapshots"]:
+        previous = state["snapshots"][-1]["challenge_revisions"].get(challenge_id)
+        if previous is not None and record["revision"] < previous:
+            raise WorkspaceError("stale_record", "Restore the challenge record from a backup matching the last snapshot.")
     return record
 
 
@@ -99,7 +108,9 @@ def validate_record(record, event, challenge_id):
         attempt_ids = {entry["id"] for entry in attempts}
         if any(type(entry["client"]) is not str or type(entry["at"]) is not str for entry in attempts):
             raise ValueError
-        if any(type(entry["summary"]) is not str or type(entry["sources"]) is not list for entry in checkpoints):
+        if any(entry["kind"] not in KINDS or type(entry["summary"]) is not str
+               or type(entry["sources"]) is not list or any(type(source) is not str for source in entry["sources"])
+               for entry in checkpoints):
             raise ValueError
         for entry in checkpoints + candidates + submissions:
             if entry["attempt_id"] not in attempt_ids and not (
@@ -121,7 +132,8 @@ def validate_record(record, event, challenge_id):
                     raise ValueError
             for entry in part["submissions"]:
                 if (
-                    entry["result"] not in ("ACCEPTED", "REJECTED", "VOID")
+                    entry.get("contribution", "UNKNOWN") not in CONTRIBUTIONS
+                    or entry["result"] not in ("ACCEPTED", "REJECTED", "VOID")
                     or (entry["result"] == "VOID" and "supersedes" not in entry)
                     or (entry["candidate_id"] not in candidate_ids and not (
                         entry["candidate_id"] is None and entry.get("contribution") == "TEAMMATE"
@@ -135,10 +147,11 @@ def validate_record(record, event, challenge_id):
             confirmed = part["confirmation"]
             if accepted != ([] if confirmed is None else [confirmed["submission_id"]]):
                 raise ValueError
-            if confirmed is not None and confirmed["candidate_id"] != next(
-                entry["candidate_id"] for entry in active if entry["id"] == confirmed["submission_id"]
-            ):
-                raise ValueError
+            if confirmed is not None:
+                result = next(entry for entry in active if entry["id"] == confirmed["submission_id"])
+                if (confirmed["candidate_id"] != result["candidate_id"]
+                        or confirmed.get("contribution", "UNKNOWN") != result.get("contribution", "UNKNOWN")):
+                    raise ValueError
     except (KeyError, IndexError, TypeError, ValueError, StopIteration):
         raise WorkspaceError("corrupt_data", "Invalid challenge record.") from None
 
@@ -195,7 +208,9 @@ def context(root, challenge_id, practice=False):
     challenge = find_challenge(event, challenge_id)
     if practice:
         require_live(root, event, practice=True)
-    record = read_challenge(root, event, challenge_id, practice)
+        record = read_challenge(root, event, challenge_id, practice=True)
+    else:
+        record = read_live(root, event, challenge_id, read_finish(root, event))
     revision = work_revision(event, challenge_id)
     recent = record["checkpoints"][-1] if record["checkpoints"] else None
     attempt = record["attempts"][-1] if record["attempts"] else None
@@ -423,7 +438,10 @@ def change(root, challenge_id, operation, raw, practice=False):
     with writer_lock(root / ".ctf"):
         event = load_event(root)
         challenge = find_challenge(event, challenge_id)
-        record = read_challenge(root, event, challenge_id, practice)
+        if practice:
+            record = read_challenge(root, event, challenge_id, practice=True)
+        else:
+            record = read_live(root, event, challenge_id, read_finish(root, event))
         receipt = record["receipts"].get(raw["request_id"])
         if receipt is not None:
             if receipt["digest"] != digest:

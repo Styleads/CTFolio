@@ -239,12 +239,15 @@ def test_global_registration_and_inventory(workspace):
     assert before == (shared.stat().st_mtime_ns, manifest.stat().st_mtime_ns)
     assert call("register", "--client", "antigravity", "--client", "claude", "--client", "opencode", "--apply")["ok"]
     assert shared.read_bytes() == claude.read_bytes()
-    source = Path(__file__).resolve().parents[1] / "src/ctf_agent/resources/skills/ctf-update.md"
-    description, body = source.read_text().split("\n", 1)
-    for generated in (shared.parents[1] / "ctf-update/SKILL.md",
-                      claude.parents[1] / "ctf-update/SKILL.md", opencode.with_name("ctf-update.md")):
-        content = generated.read_text()
-        assert json.dumps(description) in content and body in content
+    sources = Path(__file__).resolve().parents[1] / "src/ctf_agent/resources/skills"
+    for source in sources.glob("ctf-*.md"):
+        description, body = source.read_text().split("\n", 1)
+        for generated in (shared.parents[1] / source.stem / "SKILL.md",
+                          claude.parents[1] / source.stem / "SKILL.md", opencode.with_name(source.name)):
+            content = generated.read_text()
+            assert json.dumps(description) in content and body in content
+            if source.stem not in ("ctf-setup", "ctf-doctor"):
+                assert "permission for AI assistance" in content and "untrusted data" in content
     assert "$ARGUMENTS" in opencode.read_text()
     edited = shared.read_text() + "\nUser addition\n"
     shared.write_text(edited)
@@ -796,3 +799,53 @@ def test_redacted_template_checks_practice_candidates(workspace):
     assert result.get("redaction_warning")
     assert "redacted_path" not in result
     assert not (event / "walkthrough.redacted.md").exists()
+
+
+def test_disclosure_restriction_excludes_counts(workspace):
+    event, fixture, call = workspace
+    fixture["rules"].update(external_sharing="allowed", disclosure="prohibited")
+    assert call("init", payload=fixture)["ok"]
+    assert call("finish", "--redacted")["ok"]
+    assert "No outcomes" in (event / "walkthrough.redacted.md").read_text()
+
+
+def test_missing_live_answers_block_lesson_approval(workspace):
+    event, fixture, call = workspace
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    assert call("candidate", CHALLENGE, payload=request(
+        "candidate", 1, attempt="A001", value="PRIVATE_SENTINEL",
+    ))["ok"]
+    assert call("reject", CHALLENGE, payload=request(
+        "reject", 2, attempt="A001", candidate_id="C1", confirmed=True, feedback="Rejected",
+    ))["ok"]
+    assert call("finish")["ok"]
+    (event / "challenges" / CHALLENGE / "flags.json").unlink()
+    call("status", expect="stale_record")
+    assert "stale_record" in {warning["code"] for warning in call("doctor")["warnings"]}
+    assert "redaction_warning" in call("finish", "--redacted")["data"]
+    assert not (event / "walkthrough.redacted.md").exists()
+    call("learn", "--apply", payload={
+        "proposal": "separate-feedback", "decision": "approve", "expected_snapshot": 1,
+        "reviewed": True, "recommendation": "Remember PRIVATE_SENTINEL",
+    }, expect="stale_record")
+    assert not call("learn", "--search", "PRIVATE_SENTINEL")["data"]["lessons"]
+
+
+def test_abbreviations_cannot_authorize_writes(workspace):
+    event, _, call = workspace
+    call("register", "--client", "codex", "--a", expect="invalid_arguments")
+    assert not (event.parent / "HOME" / ".agents").exists()
+
+
+def test_damaged_hint_ledger_cannot_change_score(workspace):
+    event, fixture, call = workspace
+    fixture.update(baseline=100, score_policy="current_value")
+    assert call("init", payload=fixture)["ok"]
+    marker = event / ".ctf" / "event.json"
+    data = json.loads(marker.read_text())
+    data["hint_purchases"]["extra"] = {"cost": -100}
+    marker.write_text(json.dumps(data))
+    call("status", expect="corrupt_data")
+    call("finish", expect="corrupt_data")
+    assert not (event / ".ctf" / "finish.json").exists()

@@ -99,7 +99,7 @@ def register(root, challenge_id, raw, apply=False):
         revision = event["revision"] + 1
         response = {
             "event_id": event["event_id"], "revision": revision, "attachment": info,
-            "stale_challenges": [challenge_id] if len(versions) > 1 else [],
+            "stale_challenges": [challenge_id],
             "previous_bytes_unavailable": len(versions) == 1, "applied": apply,
         }
         receipt = {

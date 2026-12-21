@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Require full CLI option names and remind clients to check AI permissions before reading event material. Refresh managed adapters with `ctf-agent repair --apply`.
+- Check hint charges and attachment histories against the audit log, mark earlier work stale when inputs change, and check archived originals during finish.
+- Protect edited snapshot reports, detect missing records and inconsistent credit, and tighten redaction and shared profile checks.
+
 - Added the offline helper, XDG profile lookup, and typed event initialization.
 - Added revision-checked attempts and checkpoints, replay-safe candidate outcomes, and private event-local results.
 - Added deterministic walkthrough generation with protection for human edits.
