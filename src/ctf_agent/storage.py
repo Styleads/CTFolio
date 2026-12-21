@@ -102,10 +102,13 @@ def write_record(path, record):
 
 
 @contextmanager
-def writer_lock(directory):
+def writer_lock(directory, *, wait=True):
     fd = regular_fd(directory / "event.lock", os.O_CREAT | os.O_RDWR)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise WorkspaceError("writer_busy", "A workspace writer is active. Retry once it finishes.") from None
         yield
     finally:
         os.close(fd)

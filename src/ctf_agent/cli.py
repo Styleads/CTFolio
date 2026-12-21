@@ -6,10 +6,11 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import attachments, challenges, doctor, environment, events, installation, reports, updates, workflow
+from . import attachments, challenges, doctor, environment, events, installation, learning, reports, updates, workflow
+from .finish_state import read_finish
 from .models import string
 from .paths import discover_event, inventory, profile_roots
-from .storage import WorkspaceError, parse_json
+from .storage import WorkspaceError, parse_json, writer_lock
 
 ENVELOPE_SCHEMA = 1
 MAX_INPUT_BYTES = 512 * 1024
@@ -55,7 +56,8 @@ def arguments():
         "candidate": "store a private candidate from JSON on stdin",
         "reject": "record a player-confirmed rejection",
         "accept": "record a player-confirmed acceptance",
-        "finish": "generate a private walkthrough",
+        "finish": "snapshot event results and generate a private walkthrough",
+        "learn": "review local proposals or search approved lessons",
     }
     for command, description in descriptions.items():
         child = commands.add_parser(command, help=description)
@@ -64,6 +66,18 @@ def arguments():
             child.add_argument("--apply", action="store_true", help="apply the proposed changes")
         if command in ("update", "attachments"):
             child.add_argument("--apply", action="store_true", help="commit the proposed change")
+        if command == "finish":
+            child.add_argument("--draft", action="store_true", help="build a report without recording a cutoff")
+            child.add_argument("--redacted", action="store_true")
+            child.add_argument("--include-answers", action="store_true")
+        if command == "update":
+            child.add_argument("--official-correction", action="store_true")
+        if command == "learn":
+            mode = child.add_mutually_exclusive_group()
+            mode.add_argument("--search", nargs="?", const="")
+            mode.add_argument("--apply", action="store_true", help="record a reviewed lesson decision from stdin")
+        if command in ("resume", "context", "checkpoint", "candidate", "accept", "reject", "correct-result", "review"):
+            child.add_argument("--practice", action="store_true")
         if command == "history":
             child.add_argument("--revision", type=int, help="show the selected private source and change details")
         if command == "register":
@@ -113,28 +127,49 @@ def run(args):
         return {"roots": roots, "tools": tools}, warnings
     if args.command == "init":
         return events.initialize(explicit.resolve() if explicit is not None else Path.cwd(), input_object()), []
+    if args.command == "learn" and args.search is not None:
+        return {"lessons": learning.search(args.search)}, []
     root = discover_event(explicit)
+    if args.command == "learn":
+        if not args.apply:
+            event = events.load_event(root)
+            state = read_finish(root, event)
+            if not state or not state["snapshots"]:
+                raise WorkspaceError("finish_pending", "Finish the event before reviewing lessons.")
+            return learning.decide(root, event, state["snapshots"][-1], None, []), []
+        raw = input_object()
+        events.load_event(root)
+        with writer_lock(root / ".ctf"):
+            event = events.load_event(root)
+            state = read_finish(root, event)
+            if not state or not state["snapshots"]:
+                raise WorkspaceError("finish_pending", "Finish the event before reviewing lessons.")
+            answers = [
+                entry["value"] for item in events.current(event)["challenges"] for practice in (False, True)
+                for entry in challenges.entries(challenges.read_challenge(root, event, item["id"], practice), "candidates")
+            ]
+            return learning.decide(root, event, state["snapshots"][-1], raw, answers), []
     if args.command in ("triage", "status"):
         return workflow.overview(root, triage=args.command == "triage")
     if args.command == "finish":
-        return reports.finish(root), []
+        return reports.finish(root, draft=args.draft, redacted=args.redacted, include_answers=args.include_answers), []
     if args.command == "update":
-        return updates.update(root, input_object(), args.apply), []
+        return updates.update(root, input_object(), args.apply, args.official_correction), []
     if args.command == "history":
         return updates.history(root, args.revision), []
     challenge_id = events.resolve_challenge(events.load_event(root), string(args.challenge_id, "challenge selector", 200))
     if args.command == "review":
-        return workflow.review(root, challenge_id, args.compare, args.event_revision, args.challenge_revision), []
+        return workflow.review(root, challenge_id, args.compare, args.event_revision, args.challenge_revision, args.practice), []
     if args.command == "attachments":
         return attachments.register(root, challenge_id, input_object(), args.apply), []
-    if args.command == "context" or (args.command == "resume" and not args.begin):
-        result = challenges.context(root, challenge_id)
+    if args.command == "context" or (args.command == "resume" and not args.begin and not args.practice) or (args.command == "resume" and args.brief):
+        result = challenges.context(root, challenge_id, args.practice)
         if args.command == "resume" and args.brief:
             return {"outcome": result["outcome"], "candidate_count": result["candidate_count"]}, []
         result["tools"], warnings = inventory()
         return result, warnings
     operation = "begin" if args.command in ("solve", "resume") else args.command
-    return challenges.change(root, challenge_id, "correct" if operation == "correct-result" else operation, input_object()), []
+    return challenges.change(root, challenge_id, "correct" if operation == "correct-result" else operation, input_object(), getattr(args, "practice", False)), []
 
 
 def print_plain(data, prefix=""):

@@ -555,7 +555,7 @@ def test_phase_four_paper_trail(workspace):
     assert status["score"]["official"]["value"] == 349
     assert status["personal_completed"] == 1
     assert status["counts"] == {"SOLVED": 2, "PARTIAL": 1, "UNSOLVED": 1, "UNATTEMPTED": 1}
-    assert call("finish")["ok"]
+    assert call("finish", "--draft")["ok"]
     for view in (status, (event / "walkthrough.md").read_text()):
         assert "PRIVATE_PHASE4_TEST" not in str(view)
 
@@ -678,3 +678,121 @@ def test_incomplete_per_part_score_preserves_known_award(workspace):
     assert estimate["value"] is None
     assert estimate["known_earned"] == 7
     assert estimate["unknown_awards"] == [CHALLENGE]
+
+
+def test_cutoff_redaction_practice_and_reviewed_memory(workspace):
+    import sqlite3
+
+    event, fixture, call = workspace
+    fixture["rules"]["external_sharing"] = "allowed"
+    fixture["challenges"][0]["statement"] += " SOURCE_PRIVATE_SENTINEL"
+    fixture["challenges"][3]["attachments"] = ["poster.txt"]
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    assert call("checkpoint", CHALLENGE, payload=request(
+        "blocked", 1, attempt="A001", kind="blocker", summary="NOTES_PRIVATE_SENTINEL",
+    ))["ok"]
+    assert call("candidate", CHALLENGE, payload=request(
+        "no", 2, attempt="A001", value="ANSWER_PRIVATE_SENTINEL",
+    ))["ok"]
+    assert call("reject", CHALLENGE, payload=request(
+        "rejected", 3, attempt="A001", candidate_id="C1", confirmed=True, feedback="Rejected.",
+    ))["ok"]
+    assert call("accept", CHALLENGE, payload=request(
+        "accepted", 4, attempt="A001", value="ACCEPTED_PRIVATE_SENTINEL", confirmed=True,
+        feedback="Accepted.", contribution="AI_ASSISTED",
+    ))["ok"]
+    writeup = event / "challenges" / CHALLENGE / "writeup.md"
+    writeup.write_text("Narrative WRITEUP_PRIVATE_SENTINEL\n\n```text\nexample\n```\n")
+    inbox = event / "challenges" / "STEG-001" / "files"
+    inbox.mkdir(parents=True)
+    for revision, content in ((1, "old poster"), (2, "new poster")):
+        (inbox / "poster.txt").write_text(content)
+        assert call("attachments", "STEG-001", "--apply", payload={
+            "request_id": f"poster-{revision}", "expected_revision": revision, "name": "poster.txt",
+        })["ok"]
+    assert call("solve", "STEG-001", payload=request("steg", 0, expected_event_revision=3))["ok"]
+    assert call("checkpoint", "STEG-001", payload=request(
+        "park", 1, attempt="A001", kind="blocker", work_state="PARKED",
+        summary="Review the replacement later.", expected_event_revision=3,
+    ))["ok"]
+    finished = call("finish", "--redacted", "--include-answers")["data"]
+    assert finished["profile_sync"] == "synced" and finished["snapshot_revision"] == 1
+    private = (event / "walkthrough.md").read_text()
+    assert "ACCEPTED_PRIVATE_SENTINEL" in private and "WRITEUP_PRIVATE_SENTINEL" in private
+    redacted = (event / "walkthrough.redacted.md").read_text()
+    assert "1 solved" in redacted and "PRIVATE_SENTINEL" not in redacted
+    assert str(event) not in redacted and CHALLENGE not in redacted and "<!--" not in redacted
+    archive = event / ".ctf" / "walkthrough.v1.md"
+    archive_bytes = archive.read_bytes()
+    profile = event.parent / "XDG_DATA_HOME" / "ctf-agent"
+    db = profile / "aggregates.sqlite3"
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT count(*) FROM contributions").fetchone() == (5,)
+
+    call("solve", "STEG-001", payload=request("live", 2, expected_event_revision=3), expect="event_finished")
+    assert call("resume", "STEG-001", "--practice", payload=request("practice", 0, expected_event_revision=3))["ok"]
+    assert call("checkpoint", "STEG-001", "--practice", payload=request(
+        "consulted", 1, attempt="A001", expected_event_revision=3, kind="observation",
+        summary="Practiced after the event.", consulted_solution=True,
+    ))["ok"]
+    assert call("accept", "STEG-001", "--practice", payload=request(
+        "practice-solve", 2, attempt="A001", expected_event_revision=3, value="PRACTICE_PRIVATE_SENTINEL",
+        feedback="Player confirmed in practice.", confirmed=True,
+    ))["ok"]
+    refreshed = call("finish", "--redacted")["data"]
+    assert refreshed["snapshot_revision"] == 1 and refreshed["cutoff"] == finished["cutoff"]
+    assert archive.read_bytes() == archive_bytes
+    report = (event / "walkthrough.md").read_text()
+    assert "Practice outcome **SOLVED**" in report and "Official solution consultation recorded." in report
+    assert call("status")["data"]["counts"]["SOLVED"] == 1
+
+    assert call("learn", "--search")["data"]["lessons"] == []
+    proposals = call("learn")["data"]["proposals"]
+    selected = next(item for item in proposals if item["id"] == "separate-feedback")
+    approve = {"proposal": selected["id"], "decision": "approve", "expected_snapshot": 1, "reviewed": True}
+    call("learn", "--apply", payload={**approve, "recommendation": "Move ANSWER_PRIVATE_SENTINEL global."}, expect="invalid_input")
+    approved = call("learn", "--apply", payload=approve)
+    assert approved["ok"] and call("learn", "--apply", payload=approve) == approved
+    assert len(call("learn", "--search", "verification")["data"]["lessons"]) == 1
+    assert "PRIVATE_SENTINEL" not in next((profile / "knowledge").glob("*.md")).read_text()
+    assert b"PRIVATE_SENTINEL" not in db.read_bytes()
+
+    corrected_score = event_change("official", 3, [{"kind": "event", "set": {
+        "official_score": {"value": 77, "at": "2026-12-26T12:00:00Z", "source": "Final scoreboard"},
+    }}], message_id="score-77")
+    call("update", "--apply", payload=corrected_score, expect="event_finished")
+    assert call("update", "--apply", "--official-correction", payload=corrected_score)["ok"]
+    assert call("finish")["data"]["snapshot_revision"] == 2
+    assert archive.read_bytes() == archive_bytes
+    with sqlite3.connect(db) as connection:
+        assert connection.execute("SELECT revision FROM event_totals").fetchone() == (2,)
+        assert connection.execute("SELECT count(*) FROM contributions").fetchone() == (5,)
+
+
+def test_finish_hides_score_derived_from_restricted_challenge(workspace):
+    event, fixture, call = workspace
+    fixture.update({"score_policy": "current_value", "baseline": 0})
+    fixture["challenges"][0]["points"] = 918273
+    fixture["challenges"][0]["rules"] = {"private_reporting": "prohibited"}
+    assert call("init", payload=fixture)["ok"]
+    assert call("accept", CHALLENGE, payload=request(
+        "restricted", 0, contribution="TEAMMATE", confirmed=True, feedback="Player checked.",
+    ))["ok"]
+    assert call("finish")["ok"]
+    assert "918273" not in (event / "walkthrough.md").read_text()
+
+
+def test_redacted_template_checks_practice_candidates(workspace):
+    event, fixture, call = workspace
+    fixture["rules"]["external_sharing"] = "allowed"
+    assert call("init", payload=fixture)["ok"]
+    assert call("finish")["ok"]
+    assert call("resume", CHALLENGE, "--practice", payload=request("practice", 0))["ok"]
+    assert call("candidate", CHALLENGE, "--practice", payload=request(
+        "literal", 1, attempt="A001", value="Review manually",
+    ))["ok"]
+    result = call("finish", "--redacted")["data"]
+    assert result.get("redaction_warning")
+    assert "redacted_path" not in result
+    assert not (event / "walkthrough.redacted.md").exists()

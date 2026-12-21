@@ -51,7 +51,7 @@ If a write is interrupted, rerun the same request with its original request ID a
 
 ## Preview scope
 
-The preview accepts structured proposals and organizer updates, preserves registered attachment versions, and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. The coding client can prepare a typed proposal from supplied material. The competition workflow includes triage, independent review, multipart results, teammate credit, and supported scoring policies. Official event snapshots and sanitized exports come in later phases. [Setup and diagnostics](docs/commands.md)
+The preview accepts structured proposals and organizer updates, preserves registered attachment versions, and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. The coding client can prepare a typed proposal from supplied material. The competition workflow includes triage, independent review, multipart results, teammate credit, and supported scoring policies. Finish records the event cutoff and supports separate practice, redacted summaries, and reviewed lessons. Portable export and import come in the next phase. [Setup and diagnostics](docs/commands.md)
 
 ## Develop
 

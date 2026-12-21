@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 
 from .events import find_challenge, load_event, upgrade_record
+from .finish_state import require_live
 from .models import attachment_name, utc_now
 from .storage import WorkspaceError, atomic_write, ensure_directory, read_bytes, sync_directory, writer_lock
 from .updates import check_revision, commit, digest, envelope, request_receipt
@@ -80,6 +81,7 @@ def register(root, challenge_id, raw, apply=False):
         replay = request_receipt(event, raw, request_digest)
         if replay is not None:
             return replay
+        require_live(root, event)
         check_revision(event, raw["expected_revision"])
         content = snapshot(root, challenge_id, name)
         sha256 = hashlib.sha256(content).hexdigest()

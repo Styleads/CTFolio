@@ -174,9 +174,11 @@ def event_patch(value):
     if value.get("score_policy") not in (None, "current_value", "at_confirmation", "per_part"):
         invalid("Unknown scoring policy.")
     if value.get("official_score") is not None:
-        score = fields(value["official_score"], ("value", "at", "source"))
+        score = fields(value["official_score"], ("value", "at", "source"), ("placement",))
         if type(score["value"]) is not int:
             invalid("Official score must be an integer.")
+        if "placement" in score and integer(score["placement"], "placement") < 1:
+            invalid("Official placement must be positive.")
         result["official_score"] = {**score, "at": timestamp(score["at"], "score timestamp"),
                                     "source": string(score["source"], "score source", 200)}
     if value.get("reminder_minutes") is not None:
@@ -280,7 +282,7 @@ def mutation(operation, value):
         if "reclaim_reason" in value:
             string(value["reclaim_reason"], "reclaim reason", 1000)
     elif operation == "checkpoint":
-        fields(value, (*common, "attempt_id", "kind", "summary"), ("sources", "expected_event_revision", "work_state", "blocker_code", "label"))
+        fields(value, (*common, "attempt_id", "kind", "summary"), ("sources", "expected_event_revision", "work_state", "blocker_code", "label", "consulted_solution"))
         if value["kind"] not in KINDS:
             invalid("Unknown checkpoint kind.")
         string(value["summary"], "summary", 1600)
@@ -295,6 +297,8 @@ def mutation(operation, value):
             invalid("Unknown blocker code.")
         if value.get("label") not in (None, "OBSERVED", "VERIFIED", "INFERRED", "HYPOTHESIS", "REJECTED"):
             invalid("Unknown evidence label.")
+        if "consulted_solution" in value and type(value["consulted_solution"]) is not bool:
+            invalid("consulted_solution must be true or false.")
         if value["kind"] == "review" and not sources:
             invalid("Cite primary evidence for a review.")
         value["sources"] = sources

@@ -13,3 +13,5 @@
 - Added triage, compact status, and two-pass evidence review with source-linked checkpoints.
 - Added multipart outcomes, teammate credit, sourced result corrections, and separate official and local scores.
 - Added challenge schema 2 with a private backup on the first write to a legacy record.
+- Added resumable event finalization, versioned snapshots, and separate post-event practice records.
+- Added count-only redacted reports and replay-safe profile aggregates with reviewed lesson approvals.

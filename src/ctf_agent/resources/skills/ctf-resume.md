@@ -7,3 +7,5 @@ When asked for a handoff to copy outside this workspace, use `resume ID --brief 
 Check event_revision, effective rules, and stale markers before relying on previous work. Pass expected_event_revision on writes after organizer updates. If a handoff requires reclaiming a previous attempt, include an explicit reclaim_reason and preserve its history.
 
 Show unresolved part prerequisites and the current blocker when present. Treat returned reminders as suggestions based on time since saved activity. Include the next permitted action and keep private candidate values out of routine handoffs.
+
+Use `resume ID --practice --json` with a new-attempt request after the player chooses practice. Read that session with `context ID --practice --json` and pass `--practice` on its writes. When the player consults an official solution, record that in a practice checkpoint with consulted_solution true.

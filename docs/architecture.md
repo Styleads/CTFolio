@@ -26,3 +26,9 @@ The package ships canonical command text. Registration renders user-level Markdo
 Source snapshots and audit history share an atomic marker with the current projection. Before an attachment version is recorded, the helper commits its private original. An interruption between those writes can leave an unreferenced private copy for a retry to reuse. Keep backups of the entire event while writers are idle. [Event revision storage decision](decisions/0002-event-revision-storage.md)
 
 Challenge schema 1 records remain readable. The next successful challenge write preserves the exact old record as `flags.v1.backup.json`. Back up the complete event before rolling back to older software. The event marker and challenge records must come from the same snapshot. [Multipart challenge storage decision](decisions/0003-multipart-challenge-records.md)
+
+## Event cutoff and learning
+
+The first non-draft finish records a cutoff in `.ctf/finish.json` under the event writer lock. This freezes live work and allows explicit sourced corrections. Sections inside `.ctf/sections/` are keyed by template version and input digest. Matching sections are reused after interruption. The finish manifest preserves input revisions and versioned outcome and score snapshots. `.ctf/walkthrough.vN.md` preserves the private report for each new snapshot. The assembled report at the event root remains replaceable when its generated contents are intact.
+
+Practice uses separate challenge records in `.ctf/practice/` and never enters event scoring or profile totals. A redacted report uses only allowed aggregate counts. The SQLite profile database is under the XDG data root. Profile sync upserts by event and snapshot revision. It stores event and derived challenge IDs, allowed category labels, outcome, and contribution labels. Lesson proposals stay in the event until the player approves them. Approved lessons live as Markdown under the XDG data root's `knowledge/` directory.

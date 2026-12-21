@@ -7,7 +7,8 @@ from ctf_agent import challenges, events, reports, storage
 
 
 @pytest.fixture
-def event(tmp_path):
+def event(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "isolated-profile"))
     events.initialize(tmp_path, {
         "name": "Paper Trail", "source": {"label": "brief", "text": "A sample"},
         "rules": {"private_reporting": "allowed"},
@@ -43,7 +44,7 @@ def test_atomic_replace_interruption_keeps_committed_checkpoint(event, monkeypat
 
 
 def test_report_failed_replacement_preserves_previous_and_recovers(event, monkeypatch):
-    reports.finish(event)
+    reports.finish(event, draft=True)
     path = event / "walkthrough.md"
     original = path.read_bytes()
     assert b"    <img src=remote>" in original
@@ -56,9 +57,9 @@ def test_report_failed_replacement_preserves_previous_and_recovers(event, monkey
             raise OSError("simulated interrupted generation")
         patch.setattr(storage.os, "replace", interrupted)
         with pytest.raises(OSError):
-            reports.finish(event)
+            reports.finish(event, draft=True)
     assert path.read_bytes() == original
-    reports.finish(event)
+    reports.finish(event, draft=True)
     assert b"Outcome **UNSOLVED**" in path.read_bytes()
 
 
@@ -220,3 +221,99 @@ def test_challenge_schema_upgrade_preserves_old_record_on_interruption(event, mo
     assert result == challenges.change(event, "MISC-001", "checkpoint", checkpoint)
     assert storage.read_record(path, 2)["revision"] == 2
     assert backup.read_bytes() == before
+
+
+def test_finish_reuses_sections_after_interruption_and_retries_profile(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "profile"))
+    root = tmp_path / "event"
+    root.mkdir()
+    events.initialize(root, {
+        "name": "Many paper tasks", "source": {"label": "Fixture", "text": "Synthetic tasks."},
+        "rules": {"private_reporting": "allowed"},
+        "challenges": [{"id": f"MISC-{i:03d}", "title": "Duplicate title", "statement": "Read the paper."}
+                       for i in range(1, 61)],
+    })
+    original_write = reports.atomic_write
+    writes = []
+
+    def interrupt_after_two(path, data):
+        if path.parent.name == "sections":
+            if len(writes) == 2:
+                raise OSError("simulated failure")
+            writes.append(path)
+        original_write(path, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reports, "atomic_write", interrupt_after_two)
+        with pytest.raises(OSError):
+            reports.finish(root)
+    prior = {path: path.stat().st_mtime_ns for path in writes}
+    state = storage.read_record(root / ".ctf" / "finish.json", 1)
+    assert not state["snapshots"]
+    assert not (root / "walkthrough.md").exists()
+
+    def profile_unavailable(*args):
+        raise OSError("simulated profile failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(reports, "sync_aggregates", profile_unavailable)
+        finished = reports.finish(root)
+    assert finished["profile_sync"] == "pending"
+    assert finished["cutoff"] == state["cutoff"]
+    assert all(path.stat().st_mtime_ns == mtime for path, mtime in prior.items())
+    path = root / "walkthrough.md"
+    assert path.read_text().count("\n## MISC-") == 60
+    report_mtime = path.stat().st_mtime_ns
+    assert reports.finish(root)["profile_sync"] == "synced"
+    assert path.stat().st_mtime_ns == report_mtime
+
+
+def test_finish_refuses_active_writer_and_preserves_damaged_challenge(event):
+    with storage.writer_lock(event / ".ctf"):
+        with pytest.raises(storage.WorkspaceError) as error:
+            reports.finish(event)
+    assert error.value.code == "writer_busy"
+    assert not (event / ".ctf" / "finish.json").exists()
+    challenges.change(event, "MISC-001", "begin", {
+        "request_id": "start", "expected_revision": 0, "client": "manual",
+    })
+    flags = event / "challenges" / "MISC-001" / "flags.json"
+    flags.write_bytes(b"interrupted manual edit")
+    result = reports.finish(event)
+    assert result["incomplete"]
+    assert b"Outcome **UNVERIFIED**" in (event / "walkthrough.md").read_bytes()
+    assert flags.read_bytes() == b"interrupted manual edit"
+
+
+def test_finish_preserves_snapshot_and_profile_when_live_record_is_lost(event):
+    import sqlite3
+
+    start = {"request_id": "first", "expected_revision": 0, "client": "manual"}
+    challenges.change(event, "MISC-001", "begin", start)
+    assert reports.finish(event)["snapshot_revision"] == 1
+    original = storage.read_record(event / ".ctf" / "finish.json", 1)
+    record = event / "challenges" / "MISC-001" / "flags.json"
+    data = record.read_bytes()
+    record.unlink()
+
+    result = reports.finish(event)
+    assert result["incomplete"] and result["snapshot_revision"] == 1
+    assert b"UNVERIFIED" in (event / "walkthrough.md").read_bytes()
+    assert storage.read_record(event / ".ctf" / "finish.json", 1) == original
+    from ctf_agent.paths import profile_roots
+    with sqlite3.connect(profile_roots()["data"] / "aggregates.sqlite3") as connection:
+        assert connection.execute("SELECT outcome FROM contributions").fetchone() == ("UNSOLVED",)
+    record.write_bytes(data)
+    assert reports.finish(event)["snapshot_revision"] == 1
+
+
+def test_same_profile_revision_with_different_contributions_conflicts(event):
+    from ctf_agent import learning
+
+    reports.finish(event)
+    state = storage.read_record(event / ".ctf" / "finish.json", 1)
+    snapshot = state["snapshots"][0]
+    snapshot["rows"][0]["outcome"] = "SOLVED"
+    with pytest.raises(storage.WorkspaceError) as error:
+        learning.sync_aggregates(state["event_id"], snapshot)
+    assert error.value.code == "profile_conflict"

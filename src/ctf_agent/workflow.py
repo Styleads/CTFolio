@@ -6,6 +6,7 @@ from datetime import datetime
 from .attachments import list_attachments
 from .challenges import candidate_views, effective_submissions, outcome, read_challenge, work_state
 from .events import current, find_challenge, load_event, rules_for, work_revision
+from .finish_state import read_finish, require_live
 from .models import utc_now
 from .paths import inventory
 from .storage import WorkspaceError
@@ -86,6 +87,7 @@ def blockers(event, challenge, record, results):
 def overview(root, triage=False):
     event = load_event(root)
     state = current(event)
+    finish = read_finish(root, event)
     items = [(challenge, read_challenge(root, event, challenge["id"])) for challenge in state["challenges"]]
     results = {challenge["id"]: outcome(record) for challenge, record in items}
     now = utc_now()
@@ -96,7 +98,7 @@ def overview(root, triage=False):
     for challenge, record in items:
         challenge_id = challenge["id"]
         pending += sum(view["state"] == "FOUND" for view in candidate_views(record, work_revision(event, challenge_id)))
-        if work_state(record) == "IN_PROGRESS":
+        if not finish and work_state(record) == "IN_PROGRESS":
             owners.append({"id": challenge_id, "client": record["attempts"][-1]["client"]})
         if results[challenge_id] == "SOLVED":
             personal += any((part["confirmation"] or {}).get("contribution") in (
@@ -105,7 +107,9 @@ def overview(root, triage=False):
             continue
         reasons = blockers(event, challenge, record, results)
         effort = challenge.get("effort_minutes")
-        if remaining == 0 or early:
+        if finish:
+            reasons.append({"code": "EVENT_FINISHED"})
+        elif remaining == 0 or early:
             reasons.append({"code": "EVENT_CLOSED" if remaining == 0 else "EVENT_NOT_STARTED"})
         elif remaining is not None and effort and effort[0] * 60 > remaining:
             reasons.append({"code": "TIME_LIMIT"})
@@ -121,7 +125,8 @@ def overview(root, triage=False):
     ))
     limits = 5
     data = {
-        "event_revision": event["revision"], "seconds_left": remaining,
+        "event_revision": event["revision"], "seconds_left": 0 if finish else remaining,
+        "cutoff": finish["cutoff"] if finish else None,
         "choices": eligible[:limits], "blocked": blocked[:limits], "blocked_count": len(blocked),
     }
     if triage:
@@ -135,10 +140,12 @@ def overview(root, triage=False):
     }, []
 
 
-def review(root, challenge_id, comparison=False, expected_event=None, expected_challenge=None):
+def review(root, challenge_id, comparison=False, expected_event=None, expected_challenge=None, practice=False):
     event = load_event(root)
     challenge = find_challenge(event, challenge_id)
-    record = read_challenge(root, event, challenge_id)
+    if practice:
+        require_live(root, event, practice=True)
+    record = read_challenge(root, event, challenge_id, practice)
     revision = work_revision(event, challenge_id)
     revisions = {"event_revision": event["revision"], "revision": record["revision"]}
     if comparison:

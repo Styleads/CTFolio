@@ -6,6 +6,7 @@ from copy import deepcopy
 from datetime import datetime
 
 from .events import backup_legacy, current, find_challenge, load_event, upgrade_record
+from .finish_state import require_live
 from .models import (
     REQUEST_ID, challenge_identifier, challenge_patch, challenge_spec, event_patch, fields,
     hint_spec, identifier, integer, invalid, list_of, rules_spec, source_spec, utc_now,
@@ -226,7 +227,7 @@ def commit(root, original, event, receipt, persist):
     return receipt["response"]
 
 
-def update(root, raw, apply=False):
+def update(root, raw, apply=False, official_correction=False):
     payload = event_update(raw)
     request_digest = digest(["update", payload])
 
@@ -258,6 +259,9 @@ def update(root, raw, apply=False):
                 if entry["change_digest"] != content_digest or " ".join(earlier["text"].split()) != normalized:
                     raise WorkspaceError("source_conflict", "This organizer source already has a different interpretation. Use a new correction source.")
                 return entry["response"]
+        require_live(root, event, correction=official_correction)
+        if official_correction and not payload["source"].get("message_id"):
+            invalid("An official correction requires its organizer message ID.")
         check_revision(event, payload["expected_revision"])
         differences, stale = apply_changes(event, payload)
         revision = event["revision"] + 1

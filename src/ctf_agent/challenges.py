@@ -6,20 +6,21 @@ from datetime import datetime
 
 from .attachments import list_attachments
 from .events import current, find_challenge, load_event, rules_for, work_revision
+from .finish_state import require_live
 from .models import mutation, utc_now
 from .storage import WorkspaceError, atomic_write, ensure_directory, read_bytes, read_record, sync_directory, write_record, writer_lock
 
 CHALLENGE_SCHEMA = 2
 
 
-def paths(root, challenge_id):
-    parent = root / "challenges"
+def paths(root, challenge_id, practice=False):
+    parent = root / ".ctf" / "practice" if practice else root / "challenges"
     challenge = parent / challenge_id
     return parent, challenge, challenge / "flags.json"
 
 
-def read_challenge(root, event, challenge_id):
-    parent, directory, path = paths(root, challenge_id)
+def read_challenge(root, event, challenge_id, practice=False):
+    parent, directory, path = paths(root, challenge_id, practice)
     try:
         ensure_directory(parent)
         ensure_directory(directory)
@@ -189,10 +190,12 @@ def work_state(record):
     return "IN_PROGRESS"
 
 
-def context(root, challenge_id):
+def context(root, challenge_id, practice=False):
     event = load_event(root)
     challenge = find_challenge(event, challenge_id)
-    record = read_challenge(root, event, challenge_id)
+    if practice:
+        require_live(root, event, practice=True)
+    record = read_challenge(root, event, challenge_id, practice)
     revision = work_revision(event, challenge_id)
     recent = record["checkpoints"][-1] if record["checkpoints"] else None
     attempt = record["attempts"][-1] if record["attempts"] else None
@@ -293,7 +296,7 @@ def apply_change(record, operation, raw, revision, challenge):
             "summary": raw["summary"],
             "sources": raw["sources"],
             "work_revision": revision,
-            **{key: raw[key] for key in ("work_state", "blocker_code", "label") if key in raw},
+            **{key: raw[key] for key in ("work_state", "blocker_code", "label", "consulted_solution") if key in raw},
         })
         return {"evidence_id": evidence_id}
     part = select_part(record, operation, raw)
@@ -410,20 +413,23 @@ def correct_result(record, raw, now, challenge):
     raise WorkspaceError("result_conflict", "Select a current result to correct.")
 
 
-def change(root, challenge_id, operation, raw):
+def change(root, challenge_id, operation, raw, practice=False):
     raw = mutation(operation, raw)
+    if "consulted_solution" in raw and not practice:
+        raise WorkspaceError("invalid_input", "Record solution consultation in practice only.")
     canonical = json.dumps([operation, raw], ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     load_event(root)
     with writer_lock(root / ".ctf"):
         event = load_event(root)
         challenge = find_challenge(event, challenge_id)
-        record = read_challenge(root, event, challenge_id)
+        record = read_challenge(root, event, challenge_id, practice)
         receipt = record["receipts"].get(raw["request_id"])
         if receipt is not None:
             if receipt["digest"] != digest:
                 raise WorkspaceError("request_conflict", "Request ID already belongs to a different change.")
             return receipt["response"]
+        require_live(root, event, correction=operation == "correct", practice=practice)
         if raw["expected_revision"] != record["revision"]:
             raise WorkspaceError("stale_revision", "Challenge changed. Refresh context before writing.")
         if raw.get("expected_event_revision", 1) != event["revision"]:
@@ -432,9 +438,9 @@ def change(root, challenge_id, operation, raw):
         record["revision"] += 1
         response = {"challenge_id": challenge_id, "revision": record["revision"], **result}
         record["receipts"][raw["request_id"]] = {"digest": digest, "response": response}
-        parent, directory, path = paths(root, challenge_id)
+        parent, directory, path = paths(root, challenge_id, practice)
         ensure_directory(parent, create=True)
-        sync_directory(root)
+        sync_directory(parent.parent)
         ensure_directory(directory, create=True)
         sync_directory(parent)
         if record["schema_version"] == 1:
