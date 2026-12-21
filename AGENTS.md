@@ -47,7 +47,9 @@ CTfolio (`ctfolio`) is a personal, local-first CTF workspace manager. A player s
 
 ## Git and releases
 
-- Prefer short-lived branches and focused pull requests into a tested `main`. Review staged paths and content. Exclude real event data, flags, authentication material, local plans and generated artifacts. Preserve unrelated user changes.
+- During solo development before v1.0, use direct pushes to `main` for focused, tested changes. Run the tests and any applicable packaging checks before pushing. Keep `main` functional and installable.
+- Use short-lived branches for risky experiments, storage migrations and major architectural changes. Revisit the pull request workflow at v1.0 or when other contributors join, whichever comes first.
+- Review staged paths and content. Exclude real event data, flags, authentication material, local plans and generated artifacts. Preserve unrelated user changes.
 - Update affected user docs and add a concise entry under `Unreleased` in `CHANGELOG.md` for user-visible changes. Document compatibility changes and recovery steps.
 - Before publishing a release or changing repository visibility, review Git history, branches, tags, issues, pull requests,
 workflow logs and artifacts for sensitive information.
