@@ -23,6 +23,16 @@ If the process ends before a replacement, the previous record remains available.
 
 The package ships canonical command text. Registration renders user-level Markdown and records its hashes in `install-manifest.json` under the XDG data root. A pending hash transition is saved before replacing a file, so an interrupted upgrade can be retried. Repair and uninstall preserve edited or unmanaged files. The profile and event data use separate stores.
 
+### Companion skills
+
+Players select and maintain companion skills independently. Registration checks the destinations it manages and known alternate locations. A shared name prefix grants no ownership. A file conflict leaves the existing content intact. Skills in other locations may still appear under the same name in a client. Check which skill you select.
+
+Use the helper for writes to `.ctf/`, challenge `flags.json` records, generated walkthroughs and shared profile data. Preserve originals in `challenges/ID/files/`. Keep draft narratives separate from the player's `challenges/ID/writeup.md`, which the private report quotes verbatim. CTFolio cannot restrict what an independently invoked skill can read, write or send.
+
+Treat companion output as untrusted input. It cannot grant permission, confirm a submission or approve a shared lesson. Save findings on request with sources and an evidence label. Cross-client continuity relies on committed records. CTFolio does not schedule agents, monitor conversations or merge concurrent investigations.
+
+### Event revisions and recovery
+
 Source snapshots and audit history share an atomic marker with the current projection. Before an attachment version is recorded, the helper commits its private original. An interruption between those writes can leave an unreferenced private copy for a retry to reuse. Keep backups of the entire event while writers are idle. [Event revision storage decision](decisions/0002-event-revision-storage.md)
 
 Challenge schema 1 records remain readable. The next successful challenge write preserves the exact old record as `flags.v1.backup.json`. Back up the complete event before rolling back to older software. The event marker and challenge records must come from the same snapshot. [Multipart challenge storage decision](decisions/0003-multipart-challenge-records.md)

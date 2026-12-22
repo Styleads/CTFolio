@@ -121,6 +121,18 @@ You submit answers and buy hints yourself. After checking a submission, use `/ct
 
 For shell syntax, use `ctf-agent --help` or the [helper reference](docs/commands.md). The helper accepts structured JSON on stdin for writes. Add `--json` for machine-readable output.
 
+### Using companion skills
+
+CTFolio works on its own. If you install a specialist skill separately, select it yourself in your client. CTFolio does not launch other skills, delegate work or monitor the conversation.
+
+For example, start the Paper Trail challenge with `$ctf-solve OSINT-001` in Codex. After consulting a companion, send a message like this in the same chat.
+
+> Save a checkpoint for OSINT-001. I checked brief-v1 and found a reference to a map, but no label. Record this as a failed approach.
+
+Open the same event folder in another client and run `/ctf-resume OSINT-001`. The saved checkpoint travels with the event. Unsaved chat and installed skills stay with the original client environment. See the [handoff example](docs/commands.md#companion-skill-handoff).
+
+Check the event rules before sharing material with any skill. Keep submissions, verification and purchases in your hands. Review companion drafts separately before including text in a private writeup.
+
 ## Privacy and portability
 
 | Location | What stays there |

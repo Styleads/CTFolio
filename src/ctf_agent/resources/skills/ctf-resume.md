@@ -9,3 +9,5 @@ Check event_revision, effective rules, and stale markers before relying on previ
 Show unresolved part prerequisites and the current blocker when present. Treat returned reminders as suggestions based on time since saved activity. Include the next permitted action and keep private candidate values out of routine handoffs.
 
 Use `resume ID --practice --json` with a new-attempt request after the player chooses practice. Read that session with `context ID --practice --json` and pass `--practice` on its writes. When the player consults an official solution, record that in a practice checkpoint with consulted_solution true.
+
+Resume from committed records even if a previous companion skill is unavailable. Unsaved chat and companion drafts are outside the handoff. Leave companion selection to the player and ask for any missing evidence before relying on it.

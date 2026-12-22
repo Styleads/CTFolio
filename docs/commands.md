@@ -40,6 +40,15 @@ ctf-agent finish --draft
 
 Look for attempt `A002` at revision 3 and the observation in `walkthrough.md`. [Continue with a synthetic candidate and acceptance](#change-a-challenge). For real answers use private stdin and avoid shell history, command arguments and chat transcripts.
 
+## Companion skill handoff
+
+In a fresh Paper Trail event, start an attempt with `$ctf-solve OSINT-001` in Codex. Select a companion separately if the event permits it. Ask for two checkpoints in the same attempt.
+
+1. “Save an observation for OSINT-001 with source brief-v1. The brief points to a demo map.”
+2. “Record a failed approach for OSINT-001. I searched brief-v1 for the label itself and found only a reference to the map.”
+
+Open the event in OpenCode and run `/ctf-resume OSINT-001`. The latest checkpoint should show the failed approach. Use `/ctf-review OSINT-001` to compare the primary evidence with both notes. The receiving client needs no companion skill. A checkpoint does not register a candidate or confirm a solve.
+
 ## Read and initialize
 
 | Operation | Input and result |
