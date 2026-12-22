@@ -14,10 +14,10 @@ CTFolio is a local-first workspace manager for capture the flag competitions. Sa
 
 ### 1. Install the helper
 
-Download [the 0.1.0 wheel](https://github.com/Styleads/CTFolio/releases/download/v0.1.0/ctfolio-0.1.0-py3-none-any.whl) from [GitHub Releases](https://github.com/Styleads/CTFolio/releases). In the download directory, install it with [pipx](https://pipx.pypa.io/).
+Download [the 0.1.1 wheel](https://github.com/Styleads/CTFolio/releases/download/v0.1.1/ctfolio-0.1.1-py3-none-any.whl) from [GitHub Releases](https://github.com/Styleads/CTFolio/releases). In the download directory, install it with [pipx](https://pipx.pypa.io/).
 
 ```sh
-pipx install ./ctfolio-0.1.0-py3-none-any.whl
+pipx install ./ctfolio-0.1.1-py3-none-any.whl
 pipx ensurepath
 ```
 
@@ -30,7 +30,7 @@ Use a dedicated Python environment and link its launcher into your user bin dire
 
 ```sh
 python3 -m venv "$HOME/.local/share/ctfolio-venv"
-"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --no-index ./ctfolio-0.1.0-py3-none-any.whl
+"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --no-index ./ctfolio-0.1.1-py3-none-any.whl
 mkdir -p "$HOME/.local/bin"
 ln -s "$HOME/.local/share/ctfolio-venv/bin/ctf-agent" "$HOME/.local/bin/ctf-agent"
 export PATH="$HOME/.local/bin:$PATH"

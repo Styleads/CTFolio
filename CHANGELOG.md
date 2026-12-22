@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.1 - 2026-12-22
+
 - Clarified how to use independently installed companion skills, request checkpoints and resume findings across clients. Added tests for companion file preservation during registration, repair and removal. Commands, helper JSON, stored data and transfer formats remain compatible.
 
 ## 0.1.0 - 2026-12-22
