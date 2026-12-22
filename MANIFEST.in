@@ -3,4 +3,4 @@ prune docs
 prune scripts
 prune .github
 prune .dev-memory
-exclude AGENTS.md project.md PROGRESS.md
+exclude SECURITY.md AGENTS.md project.md PROGRESS.md

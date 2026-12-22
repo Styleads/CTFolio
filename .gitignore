@@ -15,3 +15,6 @@ walkthrough.md
 **/challenges/*/.flags.v1.backup.json.*.tmp
 walkthrough.redacted.md
 .walkthrough.redacted.md.*.tmp
+
+*.ctfolio
+.ctfolio-*/

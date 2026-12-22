@@ -24,8 +24,13 @@ class Parser(argparse.ArgumentParser):
         raise WorkspaceError("invalid_arguments", "Invalid arguments. See ctf-agent --help.")
 
 
-def common_flags(parser):
+def common_flags(parser, command=None):
     parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output a JSON envelope")
+    if command == "export":
+        parser.add_argument("--event", type=Path, nargs="?", const=True, default=argparse.SUPPRESS)
+        return
+    if command == "import":
+        return
     parser.add_argument("--event", type=Path, default=argparse.SUPPRESS, help="use an explicit event root")
 
 
@@ -60,11 +65,22 @@ def arguments():
         "reject": "record a player-confirmed rejection",
         "accept": "record a player-confirmed acceptance",
         "finish": "snapshot event results and generate a private walkthrough",
+        "export": "preview or write a portable profile or event",
+        "import": "validate and preview or restore a CTfolio bundle",
         "learn": "review local proposals or search approved lessons",
     }
     for command, description in descriptions.items():
         child = commands.add_parser(command, help=description)
-        common_flags(child)
+        common_flags(child, command)
+        if command in ("export", "import"):
+            child.add_argument("path", type=Path, nargs="?" if command == "export" else None)
+            child.add_argument("--apply", action="store_true")
+        if command == "export":
+            for option in ("flags", "files", "text"):
+                child.add_argument("--include-" + option, action="store_true")
+        if command == "import":
+            child.add_argument("--into", type=Path)
+            child.add_argument("--trust-lessons", action="store_true")
         if command in ("register", "repair", "uninstall", "setup"):
             child.add_argument("--apply", action="store_true", help="apply the proposed changes")
         if command in ("update", "attachments"):
@@ -118,6 +134,15 @@ def input_object():
 
 def run(args):
     explicit = getattr(args, "event", None)
+    if args.command in ("export", "import"):
+        from .bundles import transfer
+        if args.command == "export" and args.path is None:
+            if not isinstance(explicit, Path):
+                raise WorkspaceError("invalid_arguments", "Supply a new bundle path.")
+            args.path, args.event = explicit, True
+        if args.command == "import" and explicit is not None:
+            raise WorkspaceError("invalid_arguments", "Use --into for event imports.")
+        return transfer(args)
     if args.command in ("register", "repair", "uninstall"):
         return installation.registration(args.command, getattr(args, "client", None) or (), args.apply)
     if args.command == "setup":

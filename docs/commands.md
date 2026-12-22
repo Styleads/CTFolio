@@ -135,3 +135,9 @@ Start separate practice with `resume ID --practice` using a begin request. Read 
 ## Review lessons
 
 `ctf-agent learn` shows pending proposals tied to the latest snapshot. Pass `learn --apply` a JSON object with `proposal`, `expected_snapshot`, and `decision` set to `approve` or `reject`. Approval also requires `reviewed: true`. Use `recommendation` to supply the player's edited wording or `supersedes` with a list of active approved lesson IDs to merge and replace. After a correction, rerun finish before approval. If status or doctor reports `stale_record`, restore the missing or older challenge record from a matching backup first. Keep all event-specific details out of the approved wording. `learn --search QUERY` retrieves up to five approved matches from the local knowledge directory.
+
+## Portable data
+
+Use `ctf-export` and `ctf-import` in any registered client. The helper previews `export PATH` for a profile, `export PATH --event [ROOT]` for an event, `import PATH` for a profile or `import PATH --into NEW_DIRECTORY` for an event. Repeat with `--apply` to commit. See [private options, conflicts and recovery](transfers.md).
+
+Doctor takes a read-only event lock and reports active writers, legacy backup destinations and sizes, missing registered originals, damaged records and incomplete finalization. Allow additional free space for temporary writes. Restoring player evidence requires matching originals. Repair refreshes adapters only.

@@ -36,6 +36,17 @@ LESSON_ID = re.compile(r"[0-9a-f]{32}")
 SCHEMA = 1
 
 
+def create_tables(connection):
+    connection.execute("""CREATE TABLE IF NOT EXISTS event_totals (
+        event_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, input TEXT NOT NULL
+    )""")
+    connection.execute("""CREATE TABLE IF NOT EXISTS contributions (
+        event_id TEXT NOT NULL, challenge_uuid TEXT NOT NULL, category TEXT NOT NULL,
+        outcome TEXT NOT NULL, contribution TEXT NOT NULL,
+        PRIMARY KEY (event_id, challenge_uuid)
+    )""")
+
+
 def sync_aggregates(event_id, snapshot):
     contributions = []
     for row in snapshot["rows"]:
@@ -61,14 +72,7 @@ def sync_aggregates(event_id, snapshot):
                 version = connection.execute("PRAGMA user_version").fetchone()[0]
                 if version not in (0, SCHEMA):
                     raise WorkspaceError("unsupported_schema", "A compatible profile reader is required.")
-                connection.execute("""CREATE TABLE IF NOT EXISTS event_totals (
-                    event_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, input TEXT NOT NULL
-                )""")
-                connection.execute("""CREATE TABLE IF NOT EXISTS contributions (
-                    event_id TEXT NOT NULL, challenge_uuid TEXT NOT NULL, category TEXT NOT NULL,
-                    outcome TEXT NOT NULL, contribution TEXT NOT NULL,
-                    PRIMARY KEY (event_id, challenge_uuid)
-                )""")
+                create_tables(connection)
                 prior = connection.execute(
                     "SELECT revision, input FROM event_totals WHERE event_id = ?", (event_id,)
                 ).fetchone()
@@ -147,6 +151,17 @@ def proposals(snapshot, decisions):
     ]
 
 
+def checked_recommendation(value, known_answers=()):
+    recommendation = string(value, "recommendation", 400)
+    if (
+        any(ord(char) < 32 for char in recommendation)
+        or re.search(r"https?://|[/\\`]|\{[^}]*\}|[\w.+-]+@[\w.-]+", recommendation)
+        or any(value.strip() and value.strip() in recommendation for value in known_answers)
+    ):
+        invalid("Use a reusable sentence with all private details removed.")
+    return recommendation
+
+
 def decide(root, event, snapshot, raw, known_answers):
     path = root / ".ctf" / "lessons.json"
     try:
@@ -173,13 +188,8 @@ def decide(root, event, snapshot, raw, known_answers):
     if decision == "approve":
         if raw.get("reviewed") is not True:
             raise WorkspaceError("confirmation_required", "Approve only a player-reviewed reusable lesson.")
-        recommendation = string(raw.get("recommendation", LESSONS[key]["recommendation"]), "recommendation", 400)
-        if (
-            any(ord(char) < 32 for char in recommendation)
-            or re.search(r"https?://|[/\\`]|\{[^}]*\}|[\w.+-]+@[\w.-]+", recommendation)
-            or any(value.strip() and value.strip() in recommendation for value in known_answers)
-        ):
-            invalid("Use a reusable sentence with all private details removed.")
+        recommendation = checked_recommendation(raw.get("recommendation", LESSONS[key]["recommendation"]), known_answers)
+
         def valid_id(value):
             if not isinstance(value, str) or not LESSON_ID.fullmatch(value):
                 invalid("Invalid superseded lesson ID.")

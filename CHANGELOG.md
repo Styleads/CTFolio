@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added previewable profile and event transfers, private content selections, pending lesson review, aggregate backups and clean-directory restore. Refresh registered commands with `ctf-agent repair --apply`.
+- Added schema 3 for transferred challenge records with omitted candidate values. Keep the original event for rollback. Doctor now checks legacy backup requirements, busy writers and missing originals.
+
 - Require full CLI option names and remind clients to check AI permissions before reading event material. Refresh managed adapters with `ctf-agent repair --apply`.
 - Check hint charges and attachment histories against the audit log, mark earlier work stale when inputs change, and check archived originals during finish.
 - Protect edited snapshot reports, detect missing records and inconsistent credit, and tighten redaction and shared profile checks.

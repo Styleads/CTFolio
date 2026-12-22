@@ -80,14 +80,17 @@ def sync_directory(path):
         os.close(fd)
 
 
-def atomic_write(path, content):
+def atomic_write(path, content, *, exclusive=False):
     fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(name, path)
+        if exclusive:
+            os.link(name, path)
+        else:
+            os.replace(name, path)
         sync_directory(path.parent)
     finally:
         try:
@@ -107,6 +110,23 @@ def writer_lock(directory, *, wait=True):
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise WorkspaceError("writer_busy", "A workspace writer is active. Retry once it finishes.") from None
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def reader_lock(directory):
+    """Take a nonblocking shared lock without creating a file during previews."""
+    try:
+        fd = regular_fd(directory / "event.lock", os.O_RDONLY)
+    except FileNotFoundError:
+        raise WorkspaceError("missing_lock", "Check the workspace backup. The event lock file is missing.") from None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
             raise WorkspaceError("writer_busy", "A workspace writer is active. Retry once it finishes.") from None
         yield

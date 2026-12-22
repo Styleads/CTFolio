@@ -8,9 +8,11 @@ from .attachments import list_attachments
 from .events import current, find_challenge, load_event, rules_for, work_revision
 from .finish_state import read_finish, require_live
 from .models import CONTRIBUTIONS, KINDS, mutation, utc_now
+from .paths import reminder_preferences
 from .storage import WorkspaceError, atomic_write, ensure_directory, read_bytes, read_record, sync_directory, write_record, writer_lock
 
 CHALLENGE_SCHEMA = 2
+OMITTED_SCHEMA = 3
 
 
 def paths(root, challenge_id, practice=False):
@@ -24,7 +26,7 @@ def read_challenge(root, event, challenge_id, practice=False):
     try:
         ensure_directory(parent)
         ensure_directory(directory)
-        record = read_record(path, (1, CHALLENGE_SCHEMA))
+        record = read_record(path, (1, CHALLENGE_SCHEMA, OMITTED_SCHEMA))
     except FileNotFoundError:
         return {
             "schema_version": CHALLENGE_SCHEMA,
@@ -126,6 +128,11 @@ def validate_record(record, event, challenge_id):
             for entry in part["candidates"]:
                 if type(entry["value"]) is not str or type(entry["statement_revision"]) is not int:
                     raise ValueError
+                if "omitted" in entry:
+                    if record["schema_version"] != OMITTED_SCHEMA or entry["omitted"] is not True or entry["value"]:
+                        raise ValueError
+                elif not entry["value"].strip():
+                    raise ValueError
                 if entry.get("manual") and not any(
                     sub["candidate_id"] == entry["id"] and "supersedes" not in sub for sub in part["submissions"]
                 ):
@@ -183,9 +190,12 @@ def candidate_views(record, revision):
             state = "FOUND" if part["id"] in actionable else "INACTIVE"
             if entry["statement_revision"] != revision:
                 state = "STALE"
+            if entry.get("omitted"):
+                state = "OMITTED"
             views.append({
                 "id": entry["id"],
                 "state": statuses.get(entry["id"], state),
+                **({"value_omitted": True} if entry.get("omitted") else {}),
                 **({"part_id": part["id"]} if multipart else {}),
             })
     return sorted(views, key=lambda view: int(view["id"][1:]))
@@ -270,7 +280,13 @@ def unresolved_parts(record, part):
 def reminders(state, record, attempt):
     if not attempt or work_state(record) != "IN_PROGRESS":
         return []
-    limits = {"checkpoint": 5, "reassess": 10, "park": 20} | (state.get("reminder_minutes") or {})
+    try:
+        preferences = reminder_preferences() or {}
+    except (OSError, WorkspaceError):
+        preferences = {}
+    limits = {"checkpoint": 5, "reassess": 10, "park": 20}
+    limits.update(preferences.get("reminder_minutes") or {})
+    limits.update(state.get("reminder_minutes") or {})
     minutes = (datetime.fromisoformat(utc_now()) - datetime.fromisoformat(attempt["last_activity"])).total_seconds() / 60
     return [key for key, limit in limits.items() if 0 < limit <= minutes]
 
@@ -376,6 +392,8 @@ def record_result(record, part, operation, raw, revision, challenge, now):
         candidate = next((entry for entry in part["candidates"] if entry["id"] == candidate_id), None)
         if candidate is None:
             raise WorkspaceError("unknown_candidate", "Candidate ID is absent from this part.")
+        if candidate.get("omitted"):
+            raise WorkspaceError("omitted_candidate", "Record a new exact candidate before confirming a result.")
         if candidate["statement_revision"] != revision:
             raise WorkspaceError("stale_candidate", "Review the current inputs and revalidate the candidate first.")
     elif "value" in raw:

@@ -32,3 +32,15 @@ Challenge schema 1 records remain readable. The next successful challenge write 
 The first non-draft finish records a cutoff in `.ctf/finish.json` under the event writer lock. This freezes live work and allows explicit sourced corrections. Sections inside `.ctf/sections/` are keyed by template version and input digest. Matching sections are reused after interruption. The finish manifest preserves input revisions and versioned outcome and score snapshots. `.ctf/walkthrough.vN.md` preserves the private report for each new snapshot. The assembled report at the event root remains replaceable when its generated contents are intact.
 
 Practice uses separate challenge records in `.ctf/practice/` and never enters event scoring or profile totals. A redacted report uses only allowed aggregate counts. The SQLite profile database is under the XDG data root. Profile sync upserts by event and snapshot revision. It stores event and derived challenge IDs, allowed category labels, outcome, and contribution labels. Lesson proposals stay in the event until the player approves them. Approved lessons live as Markdown under the XDG data root's `knowledge/` directory.
+
+## Format compatibility
+
+| Stored data | Read | Write |
+| --- | --- | --- |
+| Event marker | 1, 2 | 2 after a private v1 backup |
+| Challenge | 1, 2, 3 | 2 for ordinary writes and v1 upgrades, 3 for transferred records containing omitted values |
+| Finish, redaction, lessons, tool inventory, preferences, installation manifest | 1 | 1 |
+| SQLite aggregates, PRAGMA user_version | 1 | 1 |
+| [Transfer stream](decisions/0005-transfer-format.md) | 1 | 1 |
+
+The transfer schema is independent of package releases. Older helpers cannot manage schema 3. Keep a matching backup before rolling back. Run doctor in each affected workspace to preview lazy upgrades. An unrecognized version needs a compatible helper. Never change version fields by hand.

@@ -51,7 +51,9 @@ If a write is interrupted, rerun the same request with its original request ID a
 
 ## Preview scope
 
-The preview accepts structured proposals and organizer updates, preserves registered attachment versions, and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. The coding client can prepare a typed proposal from supplied material. The competition workflow includes triage, independent review, multipart results, teammate credit, and supported scoring policies. Finish records the event cutoff and supports separate practice, redacted summaries, and reviewed lessons. Portable export and import come in the next phase. [Setup and diagnostics](docs/commands.md)
+The preview accepts structured proposals and organizer updates, preserves registered attachment versions, and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. The coding client can prepare a typed proposal from supplied material. The competition workflow includes triage, independent review, multipart results, teammate credit, and supported scoring policies. Finish records the event cutoff and supports separate practice, redacted summaries, and reviewed lessons. Use `ctf-agent export PATH` for a profile or append `--event` for an event. Preview `ctf-agent import PATH` before applying. [Move between machines and recover interrupted transfers](docs/transfers.md). [Setup and diagnostics](docs/commands.md)
+
+All 15 client commands are generated from shared sources. The automated suite checks their files and the Linux helper. Live client discovery depends on each local installation. Event transfers omit prose, files and answers by default. Keep backups for full recovery. [Compatibility](docs/architecture.md) · [Release checks](docs/releasing.md) · [Security](SECURITY.md)
 
 ## Develop
 

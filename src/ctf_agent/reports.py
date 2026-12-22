@@ -159,7 +159,7 @@ def section(challenge, record, issues, narrative, work, include_answers, restric
                 lines.append(f"- {item['id']} revises {item['supersedes']} to {item['result']}.")
         if include_answers and confirmed and confirmed["candidate_id"] is not None:
             accepted = next(item["value"] for item in part["candidates"] if item["id"] == confirmed["candidate_id"])
-            lines.extend([f"Accepted answer for {part_id}", block(accepted)])
+            lines.extend([f"Accepted answer for {part_id}", block(accepted or "Answer omitted in transfer")])
     return "\n\n".join(lines)
 
 
@@ -347,7 +347,7 @@ def save_redacted(path, receipt_path, body, previous):
     atomic_write(path, body)
 
 
-def finish(root, *, draft=False, redacted=False, include_answers=False):
+def finish(root, *, draft=False, redacted=False, include_answers=False, restoring=False):
     load_event(root)
     with writer_lock(root / ".ctf", wait=False):
         event = load_event(root)
@@ -400,7 +400,7 @@ def finish(root, *, draft=False, redacted=False, include_answers=False):
             "audit_notes": audit_notes,
             "score": score(event, readable, recorded_at),
         }
-        if same:
+        if same and not restoring:
             snapshot["score"] = {**prior["score"], "local": dict(prior["score"]["local"])}
         local = snapshot["score"]["local"]
         if any(revision is None for revision in revisions.values()):
@@ -410,10 +410,12 @@ def finish(root, *, draft=False, redacted=False, include_answers=False):
                           "unknown_awards": [], "hint_charges": None})
         practice, practice_answers, practice_readable = practice_sections(root, event) if state else ([], [], True)
         body = assemble(event, snapshot, sections, practice)
-        if state and not same and not degraded:
+        if state and (not same or restoring) and not degraded:
             # Keep a private copy of the initial output for each event snapshot.
             archive = root / ".ctf" / f"walkthrough.v{snapshot['revision']}.md"
             save_report(archive, assemble(event, snapshot, sections, []), previous_report(archive))
+            if restoring:
+                state["snapshots"].pop()
             state["snapshots"].append(snapshot)
             write_record(finish_path, state)
         save_report(path, body, previous)
@@ -431,7 +433,7 @@ def finish(root, *, draft=False, redacted=False, include_answers=False):
             else:
                 save_redacted(redacted_path, redaction_receipt, safe, previous_redacted)
                 result["redacted_path"] = redacted_path.name
-        if state:
+        if state and not restoring:
             try:
                 sync_aggregates(event["event_id"], state["snapshots"][-1])
             except (WorkspaceError, OSError) as error:

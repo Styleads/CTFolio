@@ -849,3 +849,85 @@ def test_damaged_hint_ledger_cannot_change_score(workspace):
     call("status", expect="corrupt_data")
     call("finish", expect="corrupt_data")
     assert not (event / ".ctf" / "finish.json").exists()
+
+
+def test_event_bundle_roundtrip(workspace):
+    event, fixture, call = workspace
+    secret = "PRIVATE_BUNDLE_SENTINEL"
+    fixture["source"]["text"] += secret
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    assert call("checkpoint", CHALLENGE, payload=request(
+        "note", 1, attempt="A001", kind="observation", summary="Player note", sources=["brief"],
+    ))["ok"]
+    assert call("candidate", CHALLENGE, payload=request(
+        "one", 2, attempt="A001", value=secret,
+    ))["ok"]
+    assert call("accept", CHALLENGE, payload=request(
+        "two", 3, attempt="A001", candidate_id="C1", confirmed=True, feedback=secret, contribution="SELF",
+    ))["ok"]
+    inbox = event / "challenges" / CHALLENGE / "files"
+    inbox.mkdir()
+    (inbox / "AGENTS.md").write_bytes(b"PRIVATE_FILE")
+    (inbox.parent / "writeup.md").write_text("PRIVATE_NARRATIVE")
+    assert call("attachments", CHALLENGE, "--apply", payload={
+        "request_id": "file", "expected_revision": 1, "name": "AGENTS.md",
+    })["ok"]
+    bundle = event.parent / "safe.ctfolio"
+    assert call("export", bundle, "--event")["ok"] and not bundle.exists()
+    assert call("export", bundle, "--event", "--apply")["ok"]
+    raw = bundle.read_bytes()
+    for private in (secret.encode(), b"Player note", b"PRIVATE_FILE", b"PRIVATE_NARRATIVE", b"AGENTS.md"):
+        assert private not in raw
+    target = event.parent / "safe"
+    assert call("import", bundle, "--into", target)["ok"] and not target.exists()
+    assert call("import", bundle, "--into", target, "--apply")["ok"]
+    view = call("context", CHALLENGE, cwd=target)["data"]
+    assert view["outcome"] == "SOLVED" and view["candidates"][0]["value_omitted"]
+    assert view["latest_checkpoint"]["id"] == "E1"
+    assert call("status", cwd=target)["data"]["personal_completed"] == 1
+    call("import", bundle, "--into", target, "--apply", expect="destination_exists")
+    call("export", bundle, "--apply", expect="destination_exists")
+
+    assert call("finish")["ok"]
+    private = event.parent / "private.ctfolio"
+    assert call("export", private, "--event", event, "--include-flags", "--include-text",
+                "--include-files", "--apply")["ok"]
+    restored = event.parent / "restored"
+    assert call("import", private, "--into", restored, "--apply")["ok"]
+    assert not list(restored.rglob("AGENTS.md"))
+    assert (restored / "challenges" / CHALLENGE / "writeup.md").read_text() == "PRIVATE_NARRATIVE"
+    assert next((restored / ".ctf" / "attachments").iterdir()).read_bytes() == b"PRIVATE_FILE"
+    assert call("context", CHALLENGE, cwd=restored)["data"]["latest_checkpoint"]["summary"] == "Player note"
+    assert call("finish", "--include-answers", cwd=restored)["data"]["snapshot_revision"] == 1
+    assert secret in (restored / "walkthrough.md").read_text()
+    assert call("status", cwd=restored)["data"]["cutoff"] == call("status")["data"]["cutoff"]
+
+
+def test_profile_bundle_clean_home(workspace):
+    event, fixture, call = workspace
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    assert call("checkpoint", CHALLENGE, payload=request(
+        "note", 1, attempt="A001", kind="blocker", summary="PRIVATE_NOTE",
+    ))["ok"]
+    assert call("finish")["ok"]
+    assert call("learn", "--apply", payload={
+        "proposal": "record-blockers", "decision": "approve", "expected_snapshot": 1, "reviewed": True,
+    })["ok"]
+    bundle = event.parent / "profile.ctfolio"
+    assert call("export", bundle, "--apply")["ok"]
+    assert b"PRIVATE_NOTE" not in bundle.read_bytes()
+    data = event.parent / "XDG_DATA_HOME" / "ctf-agent"
+    data.rename(event.parent / "old-profile")
+    tools = event.parent / "XDG_STATE_HOME" / "ctf-agent" / "tools.json"
+    inventory = tools.read_bytes()
+    assert call("import", bundle)["data"]["new_events"] == 1
+    assert not data.exists()
+    assert call("import", bundle, "--apply")["data"]["new_events"] == 1
+    assert not call("learn", "--search")["data"]["lessons"]
+    assert call("import", bundle, "--apply", "--trust-lessons")["data"]["new_events"] == 0
+    assert len(call("learn", "--search")["data"]["lessons"]) == 1
+    assert call("import", bundle, "--apply", "--trust-lessons")["data"]["new_files"] == 0
+    assert call("finish")["data"]["profile_sync"] == "synced"
+    assert tools.read_bytes() == inventory

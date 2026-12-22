@@ -74,3 +74,17 @@ def discover_event(explicit):
             continue
         return root
     raise WorkspaceError("missing_context", "No event marker found. Use init or pass an event root.")
+
+
+def reminder_preferences():
+    from .models import event_patch, fields
+
+    directory = profile_roots()["config"]
+    try:
+        ensure_directory(directory)
+        settings = read_record(directory / "preferences.json", 1)
+    except FileNotFoundError:
+        return None
+    fields(settings, ("schema_version", "reminder_minutes"))
+    event_patch({"reminder_minutes": settings["reminder_minutes"]})
+    return settings
