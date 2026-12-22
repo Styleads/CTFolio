@@ -18,6 +18,9 @@ def isolated(tmp_path, monkeypatch):
 
 
 def test_registration_upgrade_and_interrupted_repair(isolated, monkeypatch):
+    companion = isolated / ".agents/skills/ctf-notes/SKILL.md"
+    companion.parent.mkdir(parents=True)
+    companion.write_bytes(b"Independent notes skill")
     installation.registration("register", ("codex",), True)
     changed = isolated / ".agents/skills/ctf-resume/SKILL.md"
     original = changed.read_bytes()
@@ -39,8 +42,34 @@ def test_registration_upgrade_and_interrupted_repair(isolated, monkeypatch):
         with pytest.raises(OSError):
             installation.registration("repair", apply=True)
     assert changed.read_bytes() == original
+    assert companion.read_bytes() == b"Independent notes skill"
     installation.registration("repair", apply=True)
     assert changed.read_bytes() == original + b"\nNew instruction.\n"
+    assert companion.read_bytes() == b"Independent notes skill"
+
+
+def test_codex_companions_and_exact_collision(isolated):
+    root = isolated / ".agents/skills"
+    companions = [root / name / "SKILL.md" for name in ("notes", "ctf-notes", "ctf-solve")]
+    for path in companions:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(path.parent.name.encode())
+
+    manifest = isolated / "data/ctf-agent/install-manifest.json"
+    for operation in ("register", "register", "repair", "uninstall"):
+        clients = ("codex",) if operation == "register" else ()
+        result, warnings = installation.registration(operation, clients, apply=True)
+        actions = {change["path"]: change["action"] for change in result["changes"]}
+        if operation != "uninstall":
+            assert actions[str(companions[-1])] == "conflict"
+            assert [warning["code"] for warning in warnings] == ["adapter_conflict"]
+        else:
+            assert str(companions[-1]) not in actions
+        assert str(companions[0]) not in actions and str(companions[1]) not in actions
+        owned = json.loads(manifest.read_text())["files"]
+        for path in companions:
+            assert str(path) not in owned
+            assert path.read_bytes() == path.parent.name.encode()
 
 
 def test_preserves_unowned_files_and_duplicate_skills(isolated):

@@ -221,6 +221,32 @@ def test_strict_discovery(workspace):
     assert not (event / "challenges").exists()
 
 
+def test_companion_hypothesis_and_failed_approach_survive_handoff(workspace):
+    _, fixture, call = workspace
+    assert call("init", payload=fixture)["ok"]
+    assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
+    hypothesis = "A companion suggested the brief contains the map label."
+    failed = "The brief mentions a map but gives no label."
+    for revision, (kind, label, summary) in enumerate((
+        ("observation", "HYPOTHESIS", hypothesis),
+        ("failed_approach", "REJECTED", failed),
+    ), start=1):
+        assert call("checkpoint", CHALLENGE, payload=request(
+            kind, revision, attempt="A001", kind=kind, label=label, summary=summary, sources=["brief-v1"],
+        ))["ok"]
+    assert call("resume", CHALLENGE, "--begin", payload=request("handoff", 3, client="opencode"))["ok"]
+    resumed = call("resume", CHALLENGE)["data"]
+    assert resumed["latest_checkpoint"]["summary"] == failed
+    assert resumed["outcome"] == "UNSOLVED" and resumed["candidates"] == []
+    primary = call("review", CHALLENGE)["data"]
+    assert hypothesis not in json.dumps(primary)
+    history = call("review", CHALLENGE, "--compare", "--event-revision", str(primary["event_revision"]),
+                   "--challenge-revision", str(primary["revision"]))["data"]["prior_interpretations"]
+    assert [(entry["label"], entry["summary"]) for entry in history] == [
+        ("HYPOTHESIS", hypothesis), ("REJECTED", failed),
+    ]
+
+
 def test_global_registration_and_inventory(workspace):
     event, fixture, call = workspace
     roots = call("profile")["data"]["roots"]
