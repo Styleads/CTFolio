@@ -283,7 +283,7 @@ def event_change(key, revision, changes, *, message_id=None, text="Organizer cla
 
 def test_reliable_event_updates_and_scoped_work(workspace):
     event, _, call = workspace
-    fixture = json.loads(FIXTURE.with_name("paper-trail-phase3.json").read_text())
+    fixture = json.loads(FIXTURE.with_name("paper-trail-updates.json").read_text())
     assert call("init", payload=fixture)["ok"]
     other = event.parent / "Other Paper Trail"
     other.mkdir()
@@ -301,7 +301,7 @@ def test_reliable_event_updates_and_scoped_work(workspace):
     assert call("checkpoint", CHALLENGE, payload=request(
         "observation", 1, attempt="A001", kind="observation", summary="Map labels copied from the first source.",
     ))["ok"]
-    candidate = request("candidate", 2, attempt="A001", value="demo{SYNTHETIC_PHASE3_PRIVATE}")
+    candidate = request("candidate", 2, attempt="A001", value="demo{SYNTHETIC_PRIVATE_CANDIDATE}")
     assert call("candidate", CHALLENGE, payload=candidate)["ok"]
 
     revised = event_change("update-1", 1, [{
@@ -320,7 +320,7 @@ def test_reliable_event_updates_and_scoped_work(workspace):
     local = call("context", "Where was this?")["data"]
     assert local["challenge"]["title"] == "Map label"
     assert local["checkpoint_stale"] and local["candidates"] == [{"id": "C1", "state": "STALE"}]
-    assert "SYNTHETIC_PHASE3_PRIVATE" not in json.dumps(local)
+    assert "SYNTHETIC_PRIVATE_CANDIDATE" not in json.dumps(local)
     assert call("context", "map-1", cwd=other)["data"]["challenge"]["points"] == 100
     assert call("context", "map-1", cwd=other)["data"]["event_revision"] == 1
     outcome_request = request("accept-1", 3, attempt="A001", candidate_id="C1",
@@ -346,7 +346,7 @@ def test_reliable_event_updates_and_scoped_work(workspace):
 
 def test_hint_purchases_and_attachment_versions(workspace):
     event, _, call = workspace
-    fixture = json.loads(FIXTURE.with_name("paper-trail-phase3.json").read_text())
+    fixture = json.loads(FIXTURE.with_name("paper-trail-updates.json").read_text())
     assert call("init", payload=fixture)["ok"]
     change = {"kind": "hint_purchase", "challenge_id": CHALLENGE, "hint_id": "H1",
               "receipt_id": "manual-1", "cost": 50, "confirmed": False}
@@ -507,7 +507,7 @@ def test_initial_message_id_is_reserved(workspace):
     assert call("history")["data"]["revision"] == 1
 
 
-def test_phase_four_paper_trail(workspace):
+def test_paper_trail_scoring_and_transfer(workspace):
     event, fixture, call = workspace
     fixture.update({"baseline": 300, "score_policy": "current_value"})
     fixture["challenges"][0]["hints"] = [{"id": "H1", "cost": 50}]
@@ -531,7 +531,7 @@ def test_phase_four_paper_trail(workspace):
     assert call("resume", CHALLENGE, "--begin", payload=request(
         "handoff", 3, client="opencode", expected_event_revision=2,
     ))["ok"]
-    manual = request("right", 4, client="opencode", attempt="A002", value="PRIVATE_PHASE4_TEST",
+    manual = request("right", 4, client="opencode", attempt="A002", value="PRIVATE_SCORE_TEST",
                      contribution="AI_ASSISTED", **confirmed)
     committed = call("accept", CHALLENGE, payload=manual)
     assert committed["ok"] and committed == call("accept", CHALLENGE, payload=manual)
@@ -560,7 +560,18 @@ def test_phase_four_paper_trail(workspace):
     assert status["counts"] == {"SOLVED": 2, "PARTIAL": 1, "UNSOLVED": 1, "UNATTEMPTED": 1}
     assert call("finish", "--draft")["ok"]
     for view in (status, (event / "walkthrough.md").read_text()):
-        assert "PRIVATE_PHASE4_TEST" not in str(view)
+        assert "PRIVATE_SCORE_TEST" not in str(view)
+
+    bundle = event.parent / "ledger.ctfolio"
+    assert call("export", bundle, "--event", "--apply")["ok"]
+    assert b"PRIVATE_SCORE_TEST" not in bundle.read_bytes()
+    restored = event.parent / "ledger"
+    assert call("import", bundle, "--into", restored, "--apply")["ok"]
+    restored_status = call("status", cwd=restored)["data"]
+    assert restored_status["counts"] == status["counts"]
+    assert restored_status["score"]["local"]["value"] == 350
+    assert restored_status["score"]["local"]["hint_charges"] == 50
+    assert restored_status["score"]["official"]["value"] == 349
 
     call("reject", CHALLENGE, payload=request(
         "contradiction", 5, client="opencode", attempt="A002", candidate_id="C2",
@@ -612,6 +623,10 @@ def test_sequential_parts_and_per_part_scoring(workspace):
     assert call("solve", CHALLENGE, payload=request("start", 0))["ok"]
     call("candidate", CHALLENGE, payload=request(
         "early", 1, attempt="A001", part_id="P2", value="second example",
+    ), expect="part_blocked")
+    call("accept", CHALLENGE, payload=request(
+        "early-manual", 1, attempt="A001", part_id="P2", value="second example",
+        confirmed=True, feedback="Player confirmed.",
     ), expect="part_blocked")
     for index, expected in ((1, 4), (2, 10), (3, 13)):
         assert call("accept", CHALLENGE, payload=request(
@@ -931,3 +946,14 @@ def test_profile_bundle_clean_home(workspace):
     assert call("import", bundle, "--apply", "--trust-lessons")["data"]["new_files"] == 0
     assert call("finish")["data"]["profile_sync"] == "synced"
     assert tools.read_bytes() == inventory
+
+
+def test_explicit_event_never_becomes_export_destination(workspace):
+    event, fixture, call = workspace
+    assert call("init", payload=fixture)["ok"]
+    missing = event.parent / "absent"
+    call("--event", missing, "export", "--apply", expect="invalid_arguments")
+    assert not missing.exists()
+    bundle = event.parent / "event.ctfolio"
+    assert call("--event", event, "export", bundle, "--apply", cwd=event.parent)["data"]["type"] == "event"
+    assert call("export", "--event", event.parent / "second.ctfolio")["data"]["type"] == "event"

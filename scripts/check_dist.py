@@ -1,8 +1,10 @@
 """Require explicit review when the distribution contents change."""
 
 import argparse
+import stat
 import tarfile
 import tomllib
+from email.parser import BytesHeaderParser
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
@@ -26,6 +28,12 @@ def check(actual, expected, label):
         raise SystemExit(f"{label} is missing members: {sorted(missing)}")
 
 
+def check_metadata(raw, version, label):
+    metadata = BytesHeaderParser().parsebytes(raw)
+    if metadata.get_all("Name") != ["ctfolio"] or metadata.get_all("Version") != [version]:
+        raise SystemExit(f"{label} metadata does not match ctfolio {version}")
+
+
 def verify(directory):
     project = Path(__file__).resolve().parents[1] / "pyproject.toml"
     version = tomllib.loads(project.read_text())["project"]["version"]
@@ -33,12 +41,16 @@ def verify(directory):
     archive, = directory.glob(f"{stem}.tar.gz")
     wheel, = directory.glob(f"{stem}-*.whl")
     with ZipFile(wheel) as package:
-        contents = [name for name in package.namelist() if not name.endswith("/")]
+        for member in package.infolist():
+            if member.is_dir() or stat.S_IFMT(member.external_attr >> 16) not in (0, stat.S_IFREG):
+                raise SystemExit("wheel contains nonregular members")
+        contents = package.namelist()
         check(contents, {
             *(f"ctf_agent/{name}" for name in MODULES),
             *(f"ctf_agent/resources/skills/{name}.md" for name in SKILLS),
             *(f"{stem}.dist-info/{name}" for name in DIST_INFO),
         }, "wheel")
+        check_metadata(package.read(f"{stem}.dist-info/METADATA"), version, "wheel")
     with tarfile.open(archive, "r:gz") as package:
         members = package.getmembers()
         if any(not (member.isdir() or member.isfile()) for member in members):
@@ -56,6 +68,7 @@ def verify(directory):
             *(f"src/ctf_agent/resources/skills/{name}.md" for name in SKILLS),
             *(f"src/ctfolio.egg-info/{name}" for name in EGG_INFO),
         }, "source distribution")
+        check_metadata(package.extractfile(f"{stem}/PKG-INFO").read(), version, "source distribution")
     print(f"Verified wheel and source distribution for {stem}")
 
 

@@ -18,3 +18,12 @@ walkthrough.redacted.md
 
 *.ctfolio
 .ctfolio-*/
+
+# Local planning, editor settings and credentials
+/project.md
+/PROGRESS.md
+/.dev-memory/
+/.vscode/
+/.idea/
+/.env
+/.env.local

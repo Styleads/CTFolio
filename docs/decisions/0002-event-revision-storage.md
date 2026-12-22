@@ -2,7 +2,7 @@
 
 **Status** Accepted
 
-Phase 3 adds organizer updates that can affect several challenges, with replay detection and audit history. A prior event must remain readable and keep its UUID, original import, notes, and outcomes.
+Organizer updates can affect several challenges and require replay detection and an audit history. A prior event must remain readable and keep its UUID, original import, notes, and outcomes.
 
 Keep the original typed import, current projection, audit entries, and event-level request receipts together in schema version 2 of `.ctf/event.json`. Hold the event lock while validating and atomically replacing this record. Keep individual challenge records under the existing schema with optional revision fields. Read schema version 1 without changes. Before the first event-level write, save the exact old marker as a private backup.
 

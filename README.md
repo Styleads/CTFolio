@@ -1,69 +1,177 @@
-# CTfolio
+# CTFolio
 
-CTfolio is a local-first workspace manager for recording CTF events, picking up work from a saved checkpoint, and assembling a private walkthrough. The preview includes an offline Python helper and local coding-client integrations for Linux and Python 3.11+.
+[![Tests](https://github.com/Styleads/CTFolio/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Styleads/CTFolio/actions/workflows/tests.yml)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-287745)](LICENSE)
 
-## Install the preview
+CTFolio is a local-first workspace manager for capture the flag competitions. Save a checkpoint in Codex, open the same folder in OpenCode, and pick up where you left off. When the event ends, generate a private Markdown walkthrough from your notes and confirmed results.
 
-Install a locally built wheel in an isolated user environment. The helper has no runtime dependencies. If you use pipx, install the wheel and ensure its launcher directory is on your client's PATH.
+[Install](#install) · [First event](#your-first-event) · [Commands](#client-commands) · [Privacy](#privacy-and-portability) · [Troubleshooting](#backup-and-recovery)
+
+## Install
+
+**Requirements** · Linux and Python 3.11 or newer. The offline helper uses only the Python standard library. Arch Linux is optional. Only the built-in installer for additional tools requires `pacman`.
+
+### 1. Install the helper
+
+Download [the 0.1.0 wheel](https://github.com/Styleads/CTFolio/releases/download/v0.1.0/ctfolio-0.1.0-py3-none-any.whl) from [GitHub Releases](https://github.com/Styleads/CTFolio/releases). In the download directory, install it with [pipx](https://pipx.pypa.io/).
 
 ```sh
-pipx install /path/to/ctfolio-0.1.0-py3-none-any.whl
-ctf-agent register --client codex --client opencode
-ctf-agent register --client codex --client opencode --apply
-ctf-agent setup --json
-ctf-agent setup --apply
+pipx install ./ctfolio-0.1.0-py3-none-any.whl
+pipx ensurepath
 ```
 
-A user-owned virtual environment also works. Make its `ctf-agent` launcher available in each client's shell. Register any combination of `codex`, `antigravity`, `claude`, and `opencode`. Later registration reuses the profile. Review the preview before applying it. Start a new client session or reload its commands after registration.
+Restart your terminal and run `ctf-agent --version`. The package is named `ctfolio` and the executable is `ctf-agent`.
 
-| Client | Start an event |
+<details>
+<summary>Install without pipx</summary>
+
+Use a dedicated Python environment and link its launcher into your user bin directory.
+
+```sh
+python3 -m venv "$HOME/.local/share/ctfolio-venv"
+"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --no-index ./ctfolio-0.1.0-py3-none-any.whl
+mkdir -p "$HOME/.local/bin"
+ln -s "$HOME/.local/share/ctfolio-venv/bin/ctf-agent" "$HOME/.local/bin/ctf-agent"
+export PATH="$HOME/.local/bin:$PATH"
+ctf-agent --version
+```
+
+Keep `~/.local/bin` on the PATH used by your shell and coding client. If a launcher already exists, check `command -v ctf-agent` before replacing it.
+
+</details>
+
+<details>
+<summary>Install from a source checkout</summary>
+
+```sh
+git clone https://github.com/Styleads/CTFolio.git
+cd CTFolio
+pipx install .
+pipx ensurepath
+```
+
+Restart your terminal and run `ctf-agent --version`. This installs the checked-out revision. See [Contributing](#contributing) for an editable installation.
+
+</details>
+
+### 2. Register your client
+
+Choose a client from the table. In your terminal, preview the changes, then repeat with `--apply` to install the commands.
+
+```sh
+ctf-agent register --client codex
+ctf-agent register --client codex --apply
+```
+
+| Client | Registration option | First run in chat | Resume a challenge |
+| --- | --- | --- | --- |
+| Codex | `--client codex` | `$ctf-setup` | `$ctf-resume OSINT-001` |
+| Claude Code | `--client claude` | `/ctf-setup` | `/ctf-resume OSINT-001` |
+| OpenCode | `--client opencode` | `/ctf-setup` | `/ctf-resume OSINT-001` |
+| Antigravity | `--client antigravity` | `/ctf-setup` in the skill menu | `/ctf-resume OSINT-001` |
+
+Repeat `--client` to select multiple clients, or register more later. Codex and Antigravity share skill files. Registration preserves existing files that conflict with a command.
+
+### 3. Run setup once
+
+Start a fresh client session. Run **`/ctf-setup`** or **`$ctf-setup` in Codex**. Review the detected tools and ask the client to save the inventory. All events in that environment share it. You can skip setup and work without an inventory.
+
+Using the terminal only? Skip registration, run `ctf-agent setup` to preview and `ctf-agent setup --apply` to save. Neither command installs system packages. [Try the terminal walkthrough](docs/commands.md#paper-trail-terminal-walkthrough).
+
+## Your first event
+
+Check the organizer's AI and data-sharing rules before opening event material in a coding client. The helper works offline, but your client may send context to a provider.
+
+Create a private event folder and open it in your client. No Git repository is required.
+
+```sh
+mkdir -p "$HOME/ctfs"
+mkdir -m 700 "$HOME/ctfs/paper-trail"
+cd "$HOME/ctfs/paper-trail"
+```
+
+Try these three messages in chat. In Codex, replace the leading `/` with `$`.
+
+```text
+/ctf-init Paper Trail. AI assistance and private reporting are allowed. OSINT-001, Where was this? Read the demo map label. 100 points.
+
+/ctf-solve OSINT-001 Save this observation from brief-v1. The organizer specifies label order.
+
+/ctf-status
+```
+
+Open the same folder in a new session and run `/ctf-resume OSINT-001`. You should see the observation about label order. Ask the new client to take over when you're ready. The earlier attempt stays in the event history.
+
+You submit answers and buy hints yourself. After checking a submission, use `/ctf-reject` or `/ctf-accept` with the challenge and candidate ID to record the result.
+
+**Use `/ctf-finish --draft` while competing.** Running `/ctf-finish` records the live cutoff and writes `walkthrough.md`, including unfinished challenges. Later practice stays separate. Private reporting must be explicitly allowed.
+
+## Client commands
+
+| Task | Commands |
 | --- | --- |
-| Codex | Invoke the `ctf-init` skill with `$ctf-init`. |
-| Antigravity | Invoke `/ctf-init` from the skill menu. |
-| Claude Code | Invoke `/ctf-init`. |
-| OpenCode | Invoke `/ctf-init`. |
+| Set up or diagnose a machine | `ctf-setup` checks tools and saves the inventory on request. `ctf-doctor` checks adapters, inventory and event records. |
+| Manage event material | `ctf-init` creates the event. `ctf-update` records changes, attachment versions and confirmed hint costs. |
+| Choose work | `ctf-triage` ranks available tasks. `ctf-status` shows blockers, participation and local versus official scores. |
+| Work across sessions | `ctf-solve ID` starts an attempt. `ctf-resume ID` retrieves a checkpoint. `ctf-review ID` compares primary evidence with previous notes. |
+| Record a result | `ctf-reject ID` and `ctf-accept ID` record confirmed outcomes, including individual parts and teammate credit. |
+| Close and reflect | `ctf-finish` builds the walkthrough. `ctf-learn` lets you review reusable lessons before saving them. |
+| Move between machines | `ctf-export PATH` and `ctf-import PATH` preview a profile or event transfer. |
 
-To update, replace the wheel in the same isolated environment, preview `ctf-agent repair`, and run `ctf-agent repair --apply` to refresh managed adapters. To remove the adapters, preview `ctf-agent uninstall` and run `ctf-agent uninstall --apply`. Then remove the isolated package with `pipx uninstall ctfolio` or that environment's `python -m pip uninstall ctfolio`. Event folders and tool inventories stay on disk.
+For shell syntax, use `ctf-agent --help` or the [helper reference](docs/commands.md). The helper accepts structured JSON on stdin for writes. Add `--json` for machine-readable output.
 
-## Try Paper Trail
+## Privacy and portability
 
-From a checkout, copy the absolute path to [the synthetic proposal](tests/fixtures/paper-trail.json). It contains a typed interpretation of a short, uneven event announcement. Create an ordinary empty event folder and run these commands inside it.
+| Location | What stays there |
+| --- | --- |
+| Event folder | Organizer material, originals under `.ctf/`, attempts, exact answers in `challenges/ID/flags.json`, feedback and reports |
+| User profile | Tool inventory, registration records, preferences, aggregate results and approved lessons. Run `ctf-agent profile` for your XDG paths. |
+| Profile transfer | Preferences, reviewed lessons, event identifiers and aggregate history. Imported lessons await review by default. |
+| Event transfer | Structured progress with placeholder text. Answers, original files and private prose require explicit selections. |
+
+**Treat events, reports and bundles as private plaintext.** Free text can contain secrets even when answer fields are omitted. `finish --redacted` generates a separate count-only summary for eligible challenges. Check warnings and review the file before sharing. No command publishes it.
+
+Use `ctf-agent export ~/player.ctfolio` to preview a profile or `ctf-agent export ~/paper.ctfolio --event` from an event folder. Repeat with `--apply` to write a new file. See [transfer options and restore instructions](docs/transfers.md).
+
+## Backup and recovery
+
+Stop writes and back up the complete event, including hidden files, and the XDG profile separately. A transfer omits history needed for a full rollback.
+
+| Symptom | Action |
+| --- | --- |
+| Client cannot find a command | Check `command -v ctf-agent` in its shell, run `ctf-agent doctor`, review `ctf-agent repair` and reload the client. |
+| Missing event | Open the event root or a subfolder, or pass `--event /path/to/event`. The nearest marker determines the event. |
+| Interrupted write or stale revision | Retry the identical request with its original ID. For a stale revision, reload context and use a new ID for the revised request. |
+| Edited report or interrupted finish | Move the edited copy to a safe location before rebuilding. Rerun finish to resume or retry profile sync. |
+| Unsupported schema or damaged records | Preserve the originals. Use a compatible helper or restore a matching backup. [Storage and recovery](docs/architecture.md) |
+
+## Update or uninstall
+
+Back up first. With pipx, run `pipx install --force ./NEW_WHEEL.whl` using the downloaded filename, or `pipx install --force .` from an updated checkout. With the virtual environment above, run `"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --upgrade ./NEW_WHEEL.whl`.
+
+Preview `ctf-agent repair`, then run `ctf-agent repair --apply` and reload the client. Check `ctf-agent doctor` in each event before resuming.
+
+To remove integrations, preview `ctf-agent uninstall` and run `ctf-agent uninstall --apply` **before** removing the package. Edited adapters stay in place. Run `pipx uninstall ctfolio` or `"$HOME/.local/share/ctfolio-venv/bin/python" -m pip uninstall ctfolio`. For the latter, remove the launcher symlink you created in `~/.local/bin`. Event folders and profile data remain on disk.
+
+## Platform support and limitations
+
+- Linux is the supported platform. CI runs on Ubuntu with Python 3.11 and 3.14. Native Windows lacks the required Unix file locks. macOS is untested.
+- Tests check generated files for all four clients. Isolated checks found all 15 commands in Codex CLI 0.179.0-alpha.5.1 and OpenCode 2.6.5. Claude Code and Antigravity still need live verification.
+- On Linux systems without pacman, install optional tools with your usual package manager and refresh the [tool inventory](docs/commands.md#inventory-and-package-choices) with `ctf-agent setup --refresh --apply`.
+- Reminders measure inactivity when context is read. Custom scoring can leave the local estimate incomplete. Only player-supplied observations count as official scores.
+
+## Contributing
+
+Use synthetic data and keep real workspaces outside the repository. From a checkout, run the following in a fresh environment.
 
 ```sh
-ctf-agent init --json < /path/to/CTFolio/tests/fixtures/paper-trail.json
-ctf-agent solve OSINT-001 --json <<'JSON'
-{"request_id":"start-1","expected_revision":0,"client":"codex"}
-JSON
-ctf-agent checkpoint OSINT-001 --json <<'JSON'
-{"request_id":"note-1","expected_revision":1,"client":"codex","attempt_id":"A001","kind":"observation","summary":"The organizer specifies label order.","sources":["brief-v1"]}
-JSON
-```
-
-From a fresh session with access to the event folder, `ctf-agent resume OSINT-001 --json` retrieves the checkpoint. A second client can open its own attempt with `resume OSINT-001 --begin`. Use `candidate` to keep a private answer locally, then `reject` or `accept` after the player confirms the platform's response. Run `ctf-agent finish` for the private walkthrough. [Helper commands and input formats](docs/commands.md)
-
-The player supplies the typed import and performs submissions manually. Event commands run offline and discover the event marker in the current directory or its ancestors. An explicit `--event PATH` selects a workspace for a single invocation.
-
-## Data and recovery
-
-Back up the entire event folder, including its hidden `.ctf/` directory, while helper writes are idle. Back up your CTfolio XDG directories separately. The preview stores source material, notes, exact answers, and feedback as plaintext with private file permissions. Keep the event folder outside shared or version-controlled directories. The walkthrough is a private document and can contain sensitive free text.
-
-If a write is interrupted, rerun the same request with its original request ID and input. If a revision is stale, reload context before writing. If the walkthrough was manually edited, save that copy under another name before regenerating. For an unsupported stored schema, use a compatible CTfolio installation and preserve a backup. [Storage and recovery details](docs/architecture.md)
-
-## Preview scope
-
-The preview accepts structured proposals and organizer updates, preserves registered attachment versions, and discovers a curated set of local tools. Optional package transactions are supported through pacman on Arch-compatible environments and require explicit selections in an interactive terminal. The coding client can prepare a typed proposal from supplied material. The competition workflow includes triage, independent review, multipart results, teammate credit, and supported scoring policies. Finish records the event cutoff and supports separate practice, redacted summaries, and reviewed lessons. Use `ctf-agent export PATH` for a profile or append `--event` for an event. Preview `ctf-agent import PATH` before applying. [Move between machines and recover interrupted transfers](docs/transfers.md). [Setup and diagnostics](docs/commands.md)
-
-All 15 client commands are generated from shared sources. The automated suite checks their files and the Linux helper. Live client discovery depends on each local installation. Event transfers omit prose, files and answers by default. Keep backups for full recovery. [Compatibility](docs/architecture.md) · [Release checks](docs/releasing.md) · [Security](SECURITY.md)
-
-## Develop
-
-Use Linux with Python 3.11 or newer.
-
-```sh
-python -m venv .venv
+python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e '.[dev]'
 python -m pytest
 python -m build
 python scripts/check_dist.py dist
 ```
+
+[Contributor instructions](AGENTS.md) · [Release procedure](docs/releasing.md) · [Changelog](CHANGELOG.md) · [Report a vulnerability privately](SECURITY.md) · [MIT license](LICENSE)

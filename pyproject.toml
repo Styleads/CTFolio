@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ctfolio"
 version = "0.1.0"
-description = "Local-first CTF workspace bookkeeping and handoffs"
+description = "Local-first CTF workspace manager for checkpoints, client handoffs and private walkthroughs"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
@@ -16,6 +16,12 @@ classifiers = [
     "Programming Language :: Python :: 3",
 ]
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/Styleads/CTFolio"
+Documentation = "https://github.com/Styleads/CTFolio/blob/main/docs/commands.md"
+Changelog = "https://github.com/Styleads/CTFolio/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Styleads/CTFolio/issues"
 
 [project.scripts]
 ctf-agent = "ctf_agent.cli:main"

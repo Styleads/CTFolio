@@ -27,7 +27,8 @@ class Parser(argparse.ArgumentParser):
 def common_flags(parser, command=None):
     parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="output a JSON envelope")
     if command == "export":
-        parser.add_argument("--event", type=Path, nargs="?", const=True, default=argparse.SUPPRESS)
+        parser.add_argument("--event", dest="export_event", type=Path, nargs="?", const=True,
+                            metavar="ROOT", help="export the current event or an explicit root")
         return
     if command == "import":
         return
@@ -35,7 +36,7 @@ def common_flags(parser, command=None):
 
 
 def arguments():
-    parser = Parser(prog="ctf-agent", description="Offline CTfolio workspace helper")
+    parser = Parser(prog="ctf-agent", description="Offline CTFolio workspace helper")
     common_flags(parser)
     try:
         parser.add_argument("--version", action="version", version=version("ctfolio"))
@@ -66,14 +67,14 @@ def arguments():
         "accept": "record a player-confirmed acceptance",
         "finish": "snapshot event results and generate a private walkthrough",
         "export": "preview or write a portable profile or event",
-        "import": "validate and preview or restore a CTfolio bundle",
+        "import": "validate and preview or restore a CTFolio bundle",
         "learn": "review local proposals or search approved lessons",
     }
     for command, description in descriptions.items():
         child = commands.add_parser(command, help=description)
         common_flags(child, command)
         if command in ("export", "import"):
-            child.add_argument("path", type=Path, nargs="?" if command == "export" else None)
+            child.add_argument("path", type=Path, nargs="?" if command == "export" else None, help="bundle file path")
             child.add_argument("--apply", action="store_true")
         if command == "export":
             for option in ("flags", "files", "text"):
@@ -136,10 +137,15 @@ def run(args):
     explicit = getattr(args, "event", None)
     if args.command in ("export", "import"):
         from .bundles import transfer
-        if args.command == "export" and args.path is None:
-            if not isinstance(explicit, Path):
-                raise WorkspaceError("invalid_arguments", "Supply a new bundle path.")
-            args.path, args.event = explicit, True
+        if args.command == "export":
+            if explicit is not None and args.export_event is not None:
+                raise WorkspaceError("invalid_arguments", "Select only one event root.")
+            args.event = explicit or args.export_event
+            if args.path is None:
+                # In `export --event FILE`, argparse consumes FILE as the optional root.
+                if not isinstance(args.export_event, Path):
+                    raise WorkspaceError("invalid_arguments", "Supply a new bundle path.")
+                args.path, args.event = args.export_event, True
         if args.command == "import" and explicit is not None:
             raise WorkspaceError("invalid_arguments", "Use --into for event imports.")
         return transfer(args)

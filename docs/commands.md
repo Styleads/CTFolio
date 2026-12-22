@@ -1,6 +1,6 @@
 # Helper reference
 
-Run `ctf-agent --help` for the implemented commands. Spell out all options in full, including `--apply`. Add `--json` for a stable envelope, or omit it for plain text. The helper accepts `--event PATH` before or after the subcommand. An explicit path names the root itself. With no explicit path, discovery walks upward from the current directory. A corrupt or unsupported nearer marker blocks discovery into an outer event.
+Run `ctf-agent --help` for the implemented commands. Spell out all options in full, including `--apply`. Add `--json` for a stable envelope, or omit it for plain text. For event operations the helper accepts `--event PATH` before or after the subcommand. For export put the destination first, as in `export FILE --event ROOT`. For import use `--into NEW_DIRECTORY`. An explicit path names the root itself. With no explicit path, discovery walks upward from the current directory. A corrupt or unsupported nearer marker blocks discovery into an outer event.
 
 Successful operations exit with code 0. Failed operations exit with code 1 and an error object with `code` and `message`. JSON mode writes one object to stdout.
 
@@ -9,6 +9,36 @@ Successful operations exit with code 0. Failed operations exit with code 1 and a
 ```
 
 Common error codes include `missing_context`, `unknown_challenge`, `ambiguous_challenge`, `stale_revision`, `request_conflict`, `action_denied`, `unsafe_path`, `corrupt_data`, `unsupported_schema`, and `access_denied`. Warnings are objects with `code` and `message`.
+
+## Paper Trail terminal walkthrough
+
+This example uses one synthetic challenge, two client labels and no network access. Start in a **new** directory. The [five-challenge fixture](../tests/fixtures/paper-trail.json) is also available for testing.
+
+```sh
+demo=$(mktemp -d)
+cd "$demo"
+ctf-agent init <<'JSON'
+{
+  "name": "Paper Trail",
+  "rules": {"ai_assistance": "allowed", "private_reporting": "allowed"},
+  "source": {"label": "brief-v1", "text": "AI and private notes allowed. Read the map label in order."},
+  "challenges": [{"id": "OSINT-001", "title": "Where was this?", "statement": "Read the demo map label.", "points": 100}]
+}
+JSON
+ctf-agent solve OSINT-001 <<'JSON'
+{"request_id":"start-1","expected_revision":0,"client":"codex"}
+JSON
+ctf-agent checkpoint OSINT-001 <<'JSON'
+{"request_id":"note-1","expected_revision":1,"client":"codex","attempt_id":"A001","kind":"observation","summary":"The organizer specifies label order.","sources":["brief-v1"]}
+JSON
+ctf-agent resume OSINT-001
+ctf-agent resume OSINT-001 --begin <<'JSON'
+{"request_id":"handoff-1","expected_revision":2,"client":"opencode"}
+JSON
+ctf-agent finish --draft
+```
+
+Look for attempt `A002` at revision 3 and the observation in `walkthrough.md`. [Continue with a synthetic candidate and acceptance](#change-a-challenge). For real answers use private stdin and avoid shell history, command arguments and chat transcripts.
 
 ## Read and initialize
 
@@ -34,12 +64,17 @@ All challenge writes take a JSON object on stdin. Include a unique `request_id` 
 | `candidate ID` | Active `attempt_id` and exact `value`. Returns the candidate ID and its pending state. |
 | `reject ID` or `accept ID` | Active `attempt_id`, explicit `candidate_id`, `confirmed` set to true by the player, and `feedback`. |
 
-After the README example, open a second attempt at revision 2.
+The [terminal walkthrough](#paper-trail-terminal-walkthrough) already opens the second attempt. If you stopped after the checkpoint at revision 2, run the handoff first.
 
 ```sh
 ctf-agent resume OSINT-001 --begin --json <<'JSON'
 {"request_id":"handoff-1","expected_revision":2,"client":"opencode"}
 JSON
+```
+
+From revision 3, record a synthetic candidate.
+
+```sh
 ctf-agent candidate OSINT-001 --json <<'JSON'
 {"request_id":"candidate-1","expected_revision":3,"client":"opencode","attempt_id":"A002","value":"demo{sample}"}
 JSON
@@ -94,7 +129,7 @@ The adapter paths follow the clients' documented user-level locations. Codex and
 {"request_id":"paper-trail-update-01","expected_revision":1,"source":{"label":"Organizer","message_id":"msg-17","text":"The map task is now worth 75 points."},"changes":[{"kind":"challenge","challenge_id":"OSINT-001","set":{"points":75}}]}
 ```
 
-`history` shows recent audit scopes. `history --revision REV` shows the private record and source for a selected revision. UTC timestamps require an explicit offset on input. Use `timezone_text` to keep ambiguous abbreviations while leaving unresolved deadlines unset. Optional initial hint offers, expected attachments, flag format, starting balance and deadlines are illustrated by the [updated Paper Trail proposal](../tests/fixtures/paper-trail-phase3.json).
+`history` shows recent audit scopes. `history --revision REV` shows the private record and source for a selected revision. UTC timestamps require an explicit offset on input. Use `timezone_text` to keep ambiguous abbreviations while leaving unresolved deadlines unset. Optional initial hint offers, expected attachments, flag format, starting balance and deadlines are illustrated by the [updated Paper Trail proposal](../tests/fixtures/paper-trail-updates.json).
 
 Challenge commands accept a stable ID, a platform ID, or an unambiguous title or alias. A platform ID cannot match another challenge’s stable ID. Each challenge supports up to 100 hint offers. Organizer changes can mark saved findings and pending candidates stale. Confirmed submission history remains intact. To record a reviewed stale candidate with exactly the same value, submit a new candidate request with `revalidate_candidate_id` pointing to the latest matching stale candidate. A client can explicitly take over an attempt with `resume ID --begin`. Include `reclaim_reason` to also start a replacement attempt with the same client label.
 
@@ -120,7 +155,7 @@ An acceptance can name a pending candidate or provide an exact manual `value` us
 
 Use `ctf-agent correct-result ID --json` for a player-confirmed correction. Send the usual request ID, revisions, and client label with `supersedes` set to the current submission ID, `result` set to `ACCEPTED`, `REJECTED`, or `VOID`, and include `confirmed: true`, `feedback`, and `source`. This keeps the original result and derives current credit from the correction.
 
-A part can list earlier part IDs in `requires` to block new candidates until those parts are confirmed. Context shows unresolved prerequisites. An optional event `reminder_minutes` object sets `checkpoint`, `reassess`, and `park` thresholds, with zero disabling an individual suggestion. Context checks elapsed wall time since the latest saved activity. These suggestions measure inactivity and are evaluated when context is read.
+A part can list earlier part IDs in `requires` to block new candidates, including manually supplied answer values, until those parts are confirmed. Context shows unresolved prerequisites. An optional event `reminder_minutes` object sets `checkpoint`, `reassess`, and `park` thresholds, with zero disabling an individual suggestion. Context checks elapsed wall time since the latest saved activity. These suggestions measure inactivity and are evaluated when context is read.
 
 ## Finish and practice
 

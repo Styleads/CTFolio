@@ -1,1 +1,1 @@
-"""CTfolio's local workspace helper."""
+"""CTFolio's local workspace helper."""

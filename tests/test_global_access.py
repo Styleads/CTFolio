@@ -132,3 +132,19 @@ def test_setup_rejects_corrupt_decisions_before_package_transaction(isolated, mo
     with pytest.raises(environment.WorkspaceError, match="Invalid saved package decisions"):
         environment.setup(args)
     assert path.read_bytes() == original
+
+
+def test_non_arch_inventory_without_package_manager(isolated, monkeypatch):
+    monkeypatch.setattr(environment, "system", lambda: {"package_manager": None})
+    monkeypatch.setattr(environment, "inspect_tool", lambda tool, *_: {"tool_id": tool, "status": "unavailable"})
+    monkeypatch.setattr(environment, "install_packages", lambda packages: pytest.fail("unexpected package transaction"))
+    args = Namespace(tool=["jq"], install=None, decline=None, apply=True, refresh=False)
+    result, warnings = environment.setup(args)
+    assert not warnings and result["suggestions"] == []
+    assert environment.inventory()[0] == [{"tool_id": "jq", "status": "unavailable"}]
+
+    args.install = ["jq"]
+    for args.apply in (False, True):
+        result, warnings = environment.setup(args)
+        assert warnings[0]["code"] == "package_manager_unavailable"
+        assert result["package_command"] is None and result["package_source"] is None

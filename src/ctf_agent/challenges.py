@@ -333,9 +333,9 @@ def apply_change(record, operation, raw, revision, challenge):
     part = select_part(record, operation, raw)
     if any(part["id"] == "WHOLE" and part["confirmation"] for part in record["parts"]):
         raise WorkspaceError("result_conflict", "An authoritative whole-challenge result is already confirmed.")
+    if "value" in raw and unresolved_parts(record, part):
+        raise WorkspaceError("part_blocked", "Confirm the part prerequisites before recording a candidate.")
     if operation == "candidate":
-        if unresolved_parts(record, part):
-            raise WorkspaceError("part_blocked", "Confirm the part prerequisites before recording a candidate.")
         if part["confirmation"] is not None:
             raise WorkspaceError("result_conflict", "This challenge already has a confirmed answer.")
         matching = [entry for entry in part["candidates"] if entry["value"] == raw["value"]]

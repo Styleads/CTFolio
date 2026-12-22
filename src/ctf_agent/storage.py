@@ -67,7 +67,7 @@ def read_record(path, version):
     supported = version if isinstance(version, tuple) else (version,)
     if result["schema_version"] not in supported:
         raise WorkspaceError(
-            "unsupported_schema", f"Unsupported {path.name} schema. Use a compatible CTfolio installation."
+            "unsupported_schema", f"Unsupported {path.name} schema. Use a compatible CTFolio installation."
         )
     return result
 

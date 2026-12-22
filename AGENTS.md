@@ -1,6 +1,6 @@
-# CTfolio contributor instructions
+# CTFolio contributor instructions
 
-CTfolio (`ctfolio`) is a personal, local-first CTF workspace manager. A player should be able to install it once, change coding clients mid-event and resume from the last saved checkpoint. These instructions govern development. The commands installed for players live in the packaged skills and adapters.
+CTFolio (`ctfolio`) is a personal, local-first CTF workspace manager. A player should be able to install it once, change coding clients mid-event and resume from the last saved checkpoint. These instructions govern development. The commands installed for players live in the packaged skills and adapters.
 
 ## Start here
 
@@ -60,7 +60,7 @@ workflow logs and artifacts for sensitive information.
 ## Distribution boundaries
 
 - Development-only files must never be installed on a user's machine
-  as part of CTfolio's runtime.
+  as part of CTFolio's runtime.
 - Exclude project.md, PROGRESS.md and .dev-memory/ from Git,
   distribution archives and CI artifacts.
 - Keep AGENTS.md and docs/decisions/ in the public repository

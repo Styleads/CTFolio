@@ -1,4 +1,4 @@
-"""Bounded CTfolio transfer format. Member names are never extraction paths."""
+"""Bounded CTFolio transfer format. Member names are never extraction paths."""
 
 import hashlib
 import json
@@ -21,7 +21,7 @@ BLOB = re.compile(r"attachments/([a-f0-9]{64})")
 
 
 def invalid():
-    raise WorkspaceError("invalid_bundle", "Invalid, damaged or oversized CTfolio bundle.")
+    raise WorkspaceError("invalid_bundle", "Invalid, damaged or oversized CTFolio bundle.")
 
 
 def encode(value):
@@ -64,7 +64,7 @@ def unpack(path):
         header = parse_json(stream.read(length).decode(), "invalid_bundle")
         fields(header, ("schema_version", "type", "members"))
         if type(header["schema_version"]) is not int or header["schema_version"] != 1:
-            raise WorkspaceError("unsupported_schema", "Use a compatible CTfolio bundle reader.")
+            raise WorkspaceError("unsupported_schema", "Use a compatible CTFolio bundle reader.")
         kind, entries = header["type"], header["members"]
         if kind not in ("profile", "event") or type(entries) is not list or len(entries) > MAX_MEMBERS:
             invalid()

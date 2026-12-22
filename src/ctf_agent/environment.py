@@ -172,11 +172,12 @@ def setup(args):
             item["package"] for item in plans
             if item["decision"] == "install" and entries[item["tool"]]["status"] != "available"
         })
-        command = [str(SUDO), str(PACMAN), "-S", "--needed", "--", *packages] if packages else None
+        supported = host["package_manager"] == "pacman"
+        command = [str(SUDO), str(PACMAN), "-S", "--needed", "--", *packages] if packages and supported else None
         warnings = []
         transaction = None
-        if packages and host["package_manager"] != "pacman":
-            warnings.append({"code": "package_manager_unavailable", "message": "An Arch package manager is unavailable."})
+        if packages and not supported:
+            warnings.append({"code": "package_manager_unavailable", "message": "Install missing tools with your system package manager, then refresh setup."})
         elif packages and args.apply:
             transaction = install_packages(packages)
             for tool in args.install:
@@ -193,7 +194,7 @@ def setup(args):
                 }
             combined = list((previous | entries).values())
             environment.update({"tools": combined, "system": host, "decisions": decisions})
-            record["tools"] = combined  # Compatibility projection for Phase 1 readers.
+            record["tools"] = combined  # Keep the flat inventory readable by older helpers.
             write_record(path, record)
         return {
             "environment_id": key, "system": host, "tools": list(entries.values()),
@@ -202,7 +203,7 @@ def setup(args):
                 {"tool": tool, "package": TOOLS[tool][1], "requires_admin": True}
                 for tool, entry in entries.items()
                 if TOOLS[tool][1] and entry["status"] == "unavailable"
-                and host["package_manager"] == "pacman"
+                and supported
             ],
             "package_source": "Configured pacman repositories" if command else None,
             "applied": args.apply, "package_returncode": transaction,

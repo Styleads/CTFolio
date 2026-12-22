@@ -1,4 +1,4 @@
-Preview and export a portable CTfolio profile or event.
+Preview and export a portable CTFolio profile or event.
 
 Run `ctf-agent export PATH --json` for portable preferences, reviewed lessons and aggregate history. Append `--event` to select the current event. Use `--event ROOT` for an explicit root. Preview first. Explain that the bundle is plaintext, omits private prose, answers and files by default, and is a transfer rather than a full backup.
 
