@@ -1,9 +1,5 @@
 # CTFolio
 
-[![Tests](https://github.com/Styleads/CTFolio/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Styleads/CTFolio/actions/workflows/tests.yml)
-[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB)](pyproject.toml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-287745)](LICENSE)
-
 CTFolio is a local-first workspace manager for capture the flag competitions. Save a checkpoint in Codex, open the same folder in OpenCode, and pick up where you left off. When the event ends, generate a private Markdown walkthrough from your notes and confirmed results.
 
 [Install](#install) · [First event](#your-first-event) · [Commands](#client-commands) · [Privacy](#privacy-and-portability) · [Troubleshooting](#backup-and-recovery)
