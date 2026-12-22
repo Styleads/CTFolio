@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expanded the `README.md` command summary to all 15 chat commands in workflow order, and added scannable chat and `ctf-agent` CLI reference tables (plus a doc-drift test) to `docs/commands.md`.
+
 ## 0.1.1 - 2026-12-22
 
 - Clarified how to use independently installed companion skills, request checkpoints and resume findings across clients. Added tests for companion file preservation during registration, repair and removal. Commands, helper JSON, stored data and transfer formats remain compatible.

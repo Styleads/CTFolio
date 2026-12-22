@@ -105,17 +105,27 @@ You submit answers and buy hints yourself. After checking a submission, use `/ct
 
 ## Client commands
 
-| Task | Commands |
-| --- | --- |
-| Set up or diagnose a machine | `ctf-setup` checks tools and saves the inventory on request. `ctf-doctor` checks adapters, inventory and event records. |
-| Manage event material | `ctf-init` creates the event. `ctf-update` records changes, attachment versions and confirmed hint costs. |
-| Choose work | `ctf-triage` ranks available tasks. `ctf-status` shows blockers, participation and local versus official scores. |
-| Work across sessions | `ctf-solve ID` starts an attempt. `ctf-resume ID` retrieves a checkpoint. `ctf-review ID` compares primary evidence with previous notes. |
-| Record a result | `ctf-reject ID` and `ctf-accept ID` record confirmed outcomes, including individual parts and teammate credit. |
-| Close and reflect | `ctf-finish` builds the walkthrough. `ctf-learn` lets you review reusable lessons before saving them. |
-| Move between machines | `ctf-export PATH` and `ctf-import PATH` preview a profile or event transfer. |
+Prefix commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` in Codex. Commands are listed in typical workflow order.
 
-For shell syntax, use `ctf-agent --help` or the [helper reference](docs/commands.md). The helper accepts structured JSON on stdin for writes. Add `--json` for machine-readable output.
+| Command | Usage / key options | What it does |
+| --- | --- | --- |
+| `ctf-setup` | `--refresh`; optional package choices | Inspect tools, save the shared inventory on request, and preview optional packages. |
+| `ctf-init` | Paste rules, scoring, tasks, or notes | Create a new event in the current folder from a reviewed typed proposal. |
+| `ctf-triage` | — | Rank actionable challenges and explain blockers, inputs, and rules. |
+| `ctf-solve` | `ID` (or title/alias) | Start an attempt, save checkpoints and candidates, and record blockers. |
+| `ctf-resume` | `ID` (`--brief`, `--practice`, or take over) | Reload the last checkpoint, start a handoff or separate practice, or print a safe brief. |
+| `ctf-review` | `ID` (`--practice`) | Assess primary evidence first, then compare with prior notes and record disagreements. |
+| `ctf-accept` | `ID` (confirm candidate, part, or credit in chat) | Record a player-confirmed acceptance, including multi-part and teammate credit. |
+| `ctf-reject` | `ID` (confirm candidate or part in chat) | Record a player-confirmed rejection and block repeating the exact string. |
+| `ctf-update` | Paste announcement, hint, or file note | Preview and apply organizer changes, attachment versions, and confirmed hint costs. |
+| `ctf-status` | — | Summarize time left, outcomes, pending confirmations, blockers, and official vs. local score. |
+| `ctf-finish` | `--draft`, `--redacted`, `--include-answers` | Audit tasks, record the live cutoff, and build `walkthrough.md` or a count-only summary. |
+| `ctf-learn` | Review proposals or search saved lessons | Approve, edit, merge, or reject reusable lessons after finishing; search approved lessons. |
+| `ctf-export` | `PATH` (`--event`, `--include-flags`, `--include-files`, `--include-text`) | Preview or export a portable profile or selected event transfer bundle. |
+| `ctf-import` | `PATH` (`--into DIR`, `--trust-lessons`) | Validate, preview, and restore a profile or event bundle safely. |
+| `ctf-doctor` | `--event PATH` (optional) | Read-only check for adapter, inventory, lock, and event record problems. |
+
+For every chat command, `ctf-agent` subcommand, flag, and JSON stdin schema, see the [command reference](docs/commands.md). Use `ctf-agent --help` in the terminal for live usage text. Add `--json` for machine-readable output.
 
 ### Using companion skills
 

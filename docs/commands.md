@@ -10,6 +10,60 @@ Successful operations exit with code 0. Failed operations exit with code 1 and a
 
 Common error codes include `missing_context`, `unknown_challenge`, `ambiguous_challenge`, `stale_revision`, `request_conflict`, `action_denied`, `unsafe_path`, `corrupt_data`, `unsupported_schema`, and `access_denied`. Warnings are objects with `code` and `message`.
 
+## Chat commands (15 skills)
+
+Prefix chat commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` in Codex. Options such as `candidate_id`, `part_id`, and `contribution` are **chat/JSON stdin inputs**, not CLI flags. Use real CLI flags only with `ctf-agent` or where noted below.
+
+| Command | Typical chat input | Helper subcommand(s) | What it does |
+| --- | --- | --- | --- |
+| `ctf-setup` | Optional `--refresh` or package choice | `setup` | Preview environment tool checks, save inventory on request, and show approved package commands for the user to run. |
+| `ctf-init` | Pasted rules, scoring, tasks, or notes | `init` | Create an event folder from a reviewed typed proposal while preserving the original source text. |
+| `ctf-triage` | — | `triage` | Rank actionable challenges and explain blockers, missing inputs, effort ranges, and rules. |
+| `ctf-solve` | `ID` (or title/alias) | `context`, `solve`, `checkpoint`, `candidate` | Load a challenge, start an attempt, record observations or blockers, and store candidate strings via stdin. |
+| `ctf-resume` | `ID` (`--brief`, `--practice`, or take over) | `resume`, `context`, `checkpoint`, `candidate` | Restore the latest checkpoint, explicitly hand off to a new client, start separate practice, or print a safe status brief. |
+| `ctf-review` | `ID` (`--practice`) | `review`, `checkpoint` | Assess primary evidence first, then compare with earlier notes at matching revisions and record disagreements. |
+| `ctf-accept` | `ID` (confirm candidate, part, or credit) | `context`, `accept` | Record a player-confirmed acceptance via JSON stdin, including multi-part and teammate credit. |
+| `ctf-reject` | `ID` (confirm candidate or part) | `context`, `reject` | Record a player-confirmed rejection via JSON stdin and block reusing the exact rejected value. |
+| `ctf-update` | Announcement, hint, or file note | `update`, `attachments`, `history` | Preview and apply organizer changes, attachment versions, confirmed hint costs, and sourced corrections. |
+| `ctf-status` | — | `status` | Summarize time left, team outcomes, personal contributions, pending confirmations, blockers, and official vs. local score. |
+| `ctf-finish` | `--draft`, `--redacted`, `--include-answers` | `finish` | Audit challenges, record the live cutoff, assemble `walkthrough.md`, and optionally build a count-only redacted summary. |
+| `ctf-learn` | Review proposals or search query | `learn` | Approve, edit, merge, or reject reusable lessons after finish, or search approved local lessons. |
+| `ctf-export` | `PATH` (`--event`, `--include-flags`, `--include-files`, `--include-text`) | `export` | Preview or write a portable profile or selected event transfer bundle (plaintext). |
+| `ctf-import` | `PATH` (`--into DIR`, `--trust-lessons`) | `import` | Validate, preview, and safely restore a profile or event bundle without executing its contents. |
+| `ctf-doctor` | Optional `--event PATH` | `doctor` | Run read-only checks for adapter conflicts, inventory access, locks, missing originals, and damaged records. |
+
+## CLI subcommands (25)
+
+Global and common flags: `--help` and `--version` (top-level); `--json` on all commands; `--event PATH` on all subcommands except `import` (which uses `--into`). For `export`, put the bundle `PATH` before `--event [ROOT]`. All options must be spelled out in full.
+
+| Subcommand | Positional | Flags | Stdin | Description |
+| --- | --- | --- | --- | --- |
+| `register` | — | `--apply`, `--client CLIENT` (repeatable: `codex`, `antigravity`, `claude`, `opencode`) | — | Preview or install managed client adapters without overwriting conflicts. |
+| `repair` | — | `--apply` | — | Preview or restore missing or outdated unchanged managed adapters. |
+| `uninstall` | — | `--apply` | — | Preview or remove unchanged managed adapters while keeping data. |
+| `setup` | — | `--apply`, `--refresh`, `--tool TOOL`, `--install TOOL`, `--decline TOOL` (`python`, `git`, `jq`, `pdfinfo`, `tesseract`, `ffprobe`) | — | Preview or save tool inventory and manage selected package decisions. |
+| `doctor` | — | common only | — | Diagnose registration, inventory, locks, backups, and event records without writes. |
+| `profile` | — | common only | — | Show local XDG config/data/state roots and cached environment inventory. |
+| `init` | — | common only | JSON | Initialize an event from a typed JSON proposal. |
+| `update` | — | `--apply`, `--official-correction` | JSON | Preview or apply typed organizer updates, hint records, and official corrections. |
+| `attachments` | `CHALLENGE_ID` | `--apply` | JSON | Preview or register an inbox file from `challenges/ID/files/`. |
+| `history` | — | `--revision REV` | — | List recent event audit metadata or inspect one source revision. |
+| `triage` | — | common only | — | Rank available challenges and list blocked work. |
+| `status` | — | common only | — | Summarize progress, participation, blockers, and official vs. local scores. |
+| `review` | `CHALLENGE_ID` | `--compare`, `--event-revision REV`, `--challenge-revision REV`, `--practice` | — | Read primary evidence first, or compare with earlier notes at matching revisions. |
+| `correct-result` | `CHALLENGE_ID` | `--practice` | JSON | Record a sourced correction superseding an earlier confirmed result. |
+| `context` | `CHALLENGE_ID` | `--practice` | — | Read current rules, statement, revisions, checkpoint, attempts, and candidate states. |
+| `solve` | `CHALLENGE_ID` | common only | JSON | Start a challenge attempt and return its `attempt_id`. |
+| `resume` | `CHALLENGE_ID` | `--begin` or `--brief` (exclusive), `--practice` | JSON with `--begin` | Read challenge context, start a new client/practice attempt, or emit a shareable brief. |
+| `checkpoint` | `CHALLENGE_ID` | `--practice` | JSON | Save a timestamped observation, failed approach, review, blocker, or next step. |
+| `candidate` | `CHALLENGE_ID` | `--practice` | JSON | Store a private candidate string under the active attempt. |
+| `reject` | `CHALLENGE_ID` | `--practice` | JSON | Record a player-confirmed rejection for a candidate. |
+| `accept` | `CHALLENGE_ID` | `--practice` | JSON | Record a player-confirmed acceptance (candidate, manual value, or teammate credit). |
+| `finish` | — | `--draft`, `--redacted`, `--include-answers` | — | Snapshot live outcomes and generate `walkthrough.md` (and optional redacted summary). |
+| `export` | `PATH` (optional with `--event ROOT`) | `--event [ROOT]`, `--apply`, `--include-flags`, `--include-files`, `--include-text` | — | Preview or write a portable profile or event transfer bundle. |
+| `import` | `PATH` | `--apply`, `--into DIR`, `--trust-lessons` | — | Validate and preview or restore a CTFolio profile or event bundle. |
+| `learn` | — | `--search [QUERY]` or `--apply` (exclusive) | JSON with `--apply` | List pending lesson proposals, record a review decision, or search approved lessons. |
+
 ## Paper Trail terminal walkthrough
 
 This example uses one synthetic challenge, two client labels and no network access. Start in a **new** directory. The [five-challenge fixture](../tests/fixtures/paper-trail.json) is also available for testing.
