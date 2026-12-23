@@ -54,11 +54,13 @@ def portable_marker(event, text, files):
                 hints[key, hint["id"]] = f"H{number}"
                 task["hints"].append({"id": f"H{number}", "cost": hint.get("cost")})
         state["challenges"].append(task)
-    state = proposal(state)
-    marker = events.upgrade_record({
-        "schema_version": 1, "event_id": str(UUID(event["event_id"])), "revision": event["revision"],
+    extended = not 1 <= len(state["challenges"]) <= 100
+    state = proposal(state, extended=extended)
+    marker = {
+        "schema_version": 3 if extended else 2, "event_id": str(UUID(event["event_id"])), "revision": event["revision"],
         "created_at": timestamp(event["created_at"], "creation"), "import": state,
-    })
+        "current": state, "updates": [], "work_revisions": {}, "attachments": {}, "hint_purchases": {},
+    }
     # Preserve revision numbers without copying organizer messages, paths or request IDs.
     for number, update in enumerate(event.get("updates", []), 2):
         source = update["response"]

@@ -237,12 +237,12 @@ def challenge_spec(value):
     return {"id": challenge_identifier(value["id"]), "category": None, "statement": None, "points": None, **patch}
 
 
-def proposal(value):
+def proposal(value, *, extended=False):
     fields(value, ("name", "source", "challenges"), (*EVENT_FIELDS, "rules"))
     metadata = event_patch({key: item for key, item in value.items() if key in EVENT_FIELDS})
     rules = rules_spec(value.get("rules", {}))
-    challenges = list_of(value["challenges"], "challenges", challenge_spec)
-    if not challenges:
+    challenges = list_of(value["challenges"], "challenges", challenge_spec, limit=500 if extended else 100)
+    if not challenges and not extended:
         invalid("Supply at least one challenge.")
     result = {
         "timezone": None, **metadata, "source": source_spec(value["source"]),

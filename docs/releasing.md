@@ -58,3 +58,5 @@ Use the same shell. Run the workflow suite outside the checkout with the install
 - Check adapter repair and removal with a manually edited command. Confirm that the edit, inventory, approved lessons and event records survive.
 - Record which clients discovered commands in live sessions and which had generated files checked only.
 - Tag the exact commit that passed CI. Attach the inspected wheel and source distribution, then verify the downloaded checksums and installation. Publish fixes under a new version and leave existing tags and assets intact.
+
+For the v0.2.0 preview, use the offline CTFd fixtures in CI and rehearse with a synthetic CTFd 3.8.9 instance when available. Check player-token access, lazy details, downloads, watch interruption, disconnected transfers and rollback from a full workspace backup. Record which deployment configurations were tested.

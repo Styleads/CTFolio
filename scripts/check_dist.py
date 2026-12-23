@@ -9,12 +9,12 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
 MODULES = {
-    "bundles.py", "event_transfer.py", "profile_transfer.py",
+    "bundles.py", "event_transfer.py", "profile_transfer.py", "ctfd.py", "sync.py",
     "__init__.py", "__main__.py", "challenges.py", "cli.py", "events.py",
     "models.py", "paths.py", "reports.py", "storage.py", "doctor.py", "environment.py", "installation.py",
     "attachments.py", "updates.py", "workflow.py", "finish_state.py", "learning.py",
 }
-SKILLS = {"ctf-export", "ctf-import", "ctf-init", "ctf-solve", "ctf-resume", "ctf-accept", "ctf-reject", "ctf-finish", "ctf-doctor", "ctf-setup", "ctf-update", "ctf-triage", "ctf-status", "ctf-review", "ctf-learn"}
+SKILLS = {"ctf-sync", "ctf-watch", "ctf-export", "ctf-import", "ctf-init", "ctf-solve", "ctf-resume", "ctf-accept", "ctf-reject", "ctf-finish", "ctf-doctor", "ctf-setup", "ctf-update", "ctf-triage", "ctf-status", "ctf-review", "ctf-learn"}
 EGG_INFO = {"PKG-INFO", "SOURCES.txt", "entry_points.txt", "top_level.txt", "dependency_links.txt", "requires.txt"}
 DIST_INFO = {"METADATA", "RECORD", "WHEEL", "entry_points.txt", "top_level.txt", "licenses/LICENSE"}
 

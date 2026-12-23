@@ -69,7 +69,7 @@ def list_attachments(event, challenge_id):
     return [versions[-1] for versions in event.get("attachments", {}).get(challenge_id, {}).values()]
 
 
-def register(root, challenge_id, raw, apply=False):
+def register(root, challenge_id, raw, apply=False, *, downloaded=None, guard=None):
     raw = envelope(raw, ("name",))
     name = attachment_name(raw["name"])
     request_digest = digest(["attachment", challenge_id, raw])
@@ -78,12 +78,14 @@ def register(root, challenge_id, raw, apply=False):
         original = load_event(root)
         event = deepcopy(upgrade_record(original))
         find_challenge(event, challenge_id)
+        if guard is not None:
+            guard(original)
         replay = request_receipt(event, raw, request_digest)
         if replay is not None:
             return replay
         require_live(root, event)
         check_revision(event, raw["expected_revision"])
-        content = snapshot(root, challenge_id, name)
+        content = snapshot(root, challenge_id, name) if downloaded is None else downloaded
         sha256 = hashlib.sha256(content).hexdigest()
         versions = event["attachments"].setdefault(challenge_id, {}).setdefault(name, [])
         if versions and versions[-1]["sha256"] == sha256:

@@ -11,7 +11,7 @@ The package distribution is `ctfolio`. Its entry point is `ctf-agent` and its Py
 | `walkthrough.md` | Private derived view rebuilt from event and challenge records. |
 | XDG state root under `ctf-agent/` | Optional shared `tools.json`. Setup writes versioned, environment-specific inventory and decisions. |
 
-The current event schema is version 2. Ordinary challenge records use schema 2. Transferred records with omitted answer values use schema 3. Inventory and helper envelope schemas remain at version 1 independently of the package version. Reading a version 1 event leaves the old marker intact. A committed event update or attachment registration upgrades it after saving a private backup. An incompatible marker or challenge record fails closed. A challenge record references its event UUID. There is no global active event or active challenge pointer.
+Manual events use event schema 2. Linked events use schema 3. Ordinary challenge records use schema 2. Transferred records with omitted answer values use schema 3. Inventory and helper envelope schemas remain at version 1 independently of the package version. Reading a version 1 event leaves the old marker intact. A committed event update or attachment registration upgrades it after saving a private backup. An incompatible marker or challenge record fails closed. A challenge record references its event UUID. There is no global active event or active challenge pointer.
 
 An event-scoped advisory lock serializes writes by cooperating helpers and gives report generation a consistent view. The lock lasts for one local operation. Each challenge write verifies the challenge revision, the applicable event revision, and the active attempt. A material change to a statement, effective rules, dependencies, or a registered attachment version marks earlier findings and pending candidates stale for the affected challenge. The facts, new revision, and replay receipt are persisted as one record using a private temporary file, a flush, atomic replacement, and a directory sync. Switching clients creates a separate attempt when requested and retains existing checkpoints. Managed symlink paths are rejected. Keep the workspace under your control and use host isolation for working with untrusted attachments.
 
@@ -47,10 +47,12 @@ Practice uses separate challenge records in `.ctf/practice/` and never enters ev
 
 | Stored data | Read | Write |
 | --- | --- | --- |
-| Event marker | 1, 2 | 2 after a private v1 backup |
+| Event marker | 1, 2, 3 | 2 for ordinary events, 3 for linked events and portable inventories outside the schema 2 limits |
 | Challenge | 1, 2, 3 | 2 for ordinary writes and v1 upgrades, 3 for transferred records containing omitted values |
 | Finish, redaction, lessons, tool inventory, preferences, installation manifest | 1 | 1 |
 | SQLite aggregates, PRAGMA user_version | 1 | 1 |
 | [Transfer stream](decisions/0005-transfer-format.md) | 1 | 1 |
 
 The transfer schema is independent of package releases. Older helpers cannot manage schema 3. Keep a matching backup before rolling back. Run doctor in each affected workspace to preview lazy upgrades. An unrecognized version needs a compatible helper. Never change version fields by hand.
+
+See [optional platform integration](decisions/0006-optional-platform-integration.md) and [linked event storage](decisions/0007-linked-event-storage.md) for CTFd authorization, synchronization and rollback.

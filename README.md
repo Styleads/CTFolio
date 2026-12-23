@@ -6,7 +6,7 @@ CTFolio is a local-first workspace manager for capture the flag competitions. Sa
 
 ## Install
 
-**Requirements** · Linux and Python 3.11 or newer. The offline helper uses only the Python standard library. Arch Linux is optional. Only the built-in installer for additional tools requires `pacman`.
+**Requirements** · Linux and Python 3.11 or newer. The helper uses only the Python standard library. Arch Linux is optional. Only the built-in installer for additional tools requires `pacman`.
 
 ### 1. Install the helper
 
@@ -103,6 +103,10 @@ You submit answers and buy hints yourself. After checking a submission, use `/ct
 
 **Use `/ctf-finish --draft` while competing.** Running `/ctf-finish` records the live cutoff and writes `walkthrough.md`, including unfinished challenges. Later practice stays separate. Private reporting must be explicitly allowed.
 
+## Optional CTFd integration
+
+Link an authorized CTFd board during event initialization or connect an existing workspace. CTFolio discovers newly released challenges and fetches statements and supported attachments when you open a task. Run `ctf-agent watch` in a terminal for continuous board refresh with zero model calls. See the [CTFd setup and command guide](docs/ctfd.md).
+
 ## Client commands
 
 Prefix commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` in Codex. Commands are listed in typical workflow order.
@@ -120,6 +124,8 @@ Prefix commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` in Co
 | `ctf-update` | Paste announcement, hint, or file note | Preview and apply organizer changes, attachment versions, and confirmed hint costs. |
 | `ctf-status` | — | Summarize time left, outcomes, pending confirmations, blockers, and official vs. local score. |
 | `ctf-finish` | `--draft`, `--redacted`, `--include-answers` | Audit tasks, record the live cutoff, and build `walkthrough.md` or a count-only summary. |
+| `ctf-sync` | Preview or refresh CTFd | Link a board and synchronize organizer material. |
+| `ctf-watch` | Optional interval | Start a foreground board watch from a terminal. |
 | `ctf-learn` | Review proposals or search saved lessons | Approve, edit, merge, or reject reusable lessons after finishing; search approved lessons. |
 | `ctf-export` | `PATH` (`--event`, `--include-flags`, `--include-files`, `--include-text`) | Preview or export a portable profile or selected event transfer bundle. |
 | `ctf-import` | `PATH` (`--into DIR`, `--trust-lessons`) | Validate, preview, and restore a profile or event bundle safely. |
@@ -175,7 +181,7 @@ To remove integrations, preview `ctf-agent uninstall` and run `ctf-agent uninsta
 ## Platform support and limitations
 
 - Linux is the supported platform. CI runs on Ubuntu with Python 3.11 and 3.14. Native Windows lacks the required Unix file locks. macOS is untested.
-- Tests check generated files for all four clients. Isolated checks found all 15 commands in Codex CLI 0.179.0-alpha.5.1 and OpenCode 2.6.5. Claude Code and Antigravity still need live verification.
+- Tests check generated files for all four clients. Isolated v0.1.1 checks found its 15 commands in Codex CLI 0.179.0-alpha.5.1 and OpenCode 2.6.5. Claude Code and Antigravity still need live verification.
 - On Linux systems without pacman, install optional tools with your usual package manager and refresh the [tool inventory](docs/commands.md#inventory-and-package-choices) with `ctf-agent setup --refresh --apply`.
 - Reminders measure inactivity when context is read. Custom scoring can leave the local estimate incomplete. Only player-supplied observations count as official scores.
 

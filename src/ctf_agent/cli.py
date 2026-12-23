@@ -6,7 +6,7 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import attachments, challenges, doctor, environment, events, installation, learning, reports, updates, workflow
+from . import attachments, challenges, doctor, environment, events, installation, learning, reports, sync, updates, workflow
 from .finish_state import read_finish
 from .models import string
 from .paths import discover_event, inventory, profile_roots
@@ -69,10 +69,34 @@ def arguments():
         "export": "preview or write a portable profile or event",
         "import": "validate and preview or restore a CTFolio bundle",
         "learn": "review local proposals or search approved lessons",
+        "sync": "preview or apply optional CTFd workspace updates",
+        "watch": "refresh a linked CTFd board in the foreground",
     }
     for command, description in descriptions.items():
         child = commands.add_parser(command, help=description)
         common_flags(child, command)
+        if command in ("init", "sync"):
+            child.add_argument("--token-file", type=Path)
+            child.add_argument("--storage-origin", action="append", default=[])
+            child.add_argument("--no-files", action="store_true")
+        if command == "init":
+            child.add_argument("--ctfd", metavar="URL")
+        if command == "sync":
+            mode = child.add_mutually_exclusive_group()
+            mode.add_argument("--status", action="store_true")
+            mode.add_argument("--connect", metavar="URL")
+            mode.add_argument("--disconnect", action="store_true")
+            mode.add_argument("--full", action="store_true")
+            child.add_argument("selector", nargs="?")
+            child.add_argument("--apply", action="store_true")
+            child.add_argument("--map", action="append", default=[])
+            child.add_argument("--resolve", choices=("keep-local", "use-remote"))
+        if command == "watch":
+            child.add_argument("--interval", type=int, default=60)
+        if command in ("status", "triage", "context", "resume", "finish"):
+            child.add_argument("--offline", action="store_true")
+        if command in ("finish", "accept"):
+            child.add_argument("--refresh", action="store_true")
         if command in ("export", "import"):
             child.add_argument("path", type=Path, nargs="?" if command == "export" else None, help="bundle file path")
             child.add_argument("--apply", action="store_true")
@@ -160,10 +184,24 @@ def run(args):
         roots = {key: str(path) for key, path in profile_roots().items()}
         return {"roots": roots, "tools": tools}, warnings
     if args.command == "init":
-        return events.initialize(explicit.resolve() if explicit is not None else Path.cwd(), input_object()), []
+        root = explicit.resolve() if explicit is not None else Path.cwd()
+        raw = input_object()
+        if args.ctfd:
+            return sync.init(root, raw, args)
+        if args.token_file or args.storage_origin or args.no_files:
+            raise WorkspaceError("invalid_arguments", "Connection options require --ctfd.")
+        return events.initialize(root, raw), []
     if args.command == "learn" and args.search is not None:
         return {"lessons": learning.search(args.search)}, []
     root = discover_event(explicit)
+    if args.command == "sync":
+        if (args.selector and (args.status or args.connect or args.disconnect or args.full)
+                or not args.connect and (args.token_file or args.storage_origin or args.map)
+                or args.resolve and not args.selector):
+            raise WorkspaceError("invalid_arguments", "Choose a single sync operation and its applicable options.")
+        return sync.command(root, args)
+    if args.command == "watch":
+        return sync.watch(root, args.interval, lambda data, warnings: emit_watch(args, data, warnings))
     if args.command == "learn":
         if not args.apply:
             event = events.load_event(root)
@@ -195,13 +233,27 @@ def run(args):
                         answers.extend(entry["value"] for entry in challenges.entries(record, "candidates"))
             return learning.decide(root, event, snapshot, raw, answers), []
     if args.command in ("triage", "status"):
-        return workflow.overview(root, triage=args.command == "triage")
+        notices = [] if args.offline else sync.automatic(root)
+        data, warnings = workflow.overview(root, triage=args.command == "triage")
+        connection = sync.status(root, events.load_event(root))
+        if connection["linked"]:
+            data["platform"] = connection
+        return data, notices + warnings
     if args.command == "finish":
-        return reports.finish(root, draft=args.draft, redacted=args.redacted, include_answers=args.include_answers), []
+        if args.refresh and args.offline:
+            raise WorkspaceError("invalid_arguments", "Choose --refresh or --offline.")
+        notices = []
+        if args.refresh:
+            _, notices = sync.refresh(root, apply=True)
+        return reports.finish(root, draft=args.draft, redacted=args.redacted, include_answers=args.include_answers), notices
     if args.command == "update":
         return updates.update(root, input_object(), args.apply, args.official_correction), []
     if args.command == "history":
         return updates.history(root, args.revision), []
+    notices = []
+    if (args.command in ("context", "resume") and not args.offline and not args.practice
+            and not getattr(args, "brief", False) and not getattr(args, "begin", False)):
+        notices = sync.automatic(root, args.challenge_id)
     challenge_id = events.resolve_challenge(events.load_event(root), string(args.challenge_id, "challenge selector", 200))
     if args.command == "review":
         return workflow.review(root, challenge_id, args.compare, args.event_revision, args.challenge_revision, args.practice), []
@@ -212,9 +264,20 @@ def run(args):
         if args.command == "resume" and args.brief:
             return {"outcome": result["outcome"], "candidate_count": result["candidate_count"]}, []
         result["tools"], warnings = inventory()
-        return result, warnings
+        return result, notices + warnings
     operation = "begin" if args.command in ("solve", "resume") else args.command
-    return challenges.change(root, challenge_id, "correct" if operation == "correct-result" else operation, input_object(), getattr(args, "practice", False)), []
+    result = challenges.change(root, challenge_id, "correct" if operation == "correct-result" else operation,
+                               input_object(), getattr(args, "practice", False))
+    notices = []
+    if operation == "accept" and args.refresh and not args.practice:
+        try:
+            data, notices = sync.refresh(root, apply=True)
+            result["platform_refresh"] = data
+        except WorkspaceError as exc:
+            notices.append(sync.warning(exc.code, str(exc)))
+        except OSError:
+            notices.append(sync.warning("platform_storage", "CTFd refresh could not access local storage."))
+    return result, notices
 
 
 def print_plain(data, prefix=""):
@@ -227,6 +290,17 @@ def print_plain(data, prefix=""):
         elif value is None:
             value = "unknown"
         print(f"{prefix}{label}: {value}")
+
+
+def emit_watch(args, data, warnings):
+    if getattr(args, "json", False):
+        print(json.dumps({"ok": True, "schema_version": ENVELOPE_SCHEMA, "data": data,
+                          "warnings": warnings, "error": None}, ensure_ascii=True), flush=True)
+    else:
+        print_plain(data)
+        for item in warnings:
+            print(item["message"], file=sys.stderr)
+        sys.stdout.flush()
 
 
 def main(argv=None):

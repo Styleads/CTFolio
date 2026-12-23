@@ -241,7 +241,8 @@ def context(root, challenge_id, practice=False):
         "rule_details": {"event": current(event)["rules"], "challenge": challenge.get("rules", {})},
         "flag_format": challenge.get("flag_format", current(event).get("flag_format")),
         "work_revision": revision,
-        "attachments": list_attachments(event, challenge_id),
+        "attachments": [{**info, "path": ".ctf/attachments/" + info["sha256"]}
+                        for info in list_attachments(event, challenge_id)],
         "hint_purchases": [
             entry for entry in event.get("hint_purchases", {}).values()
             if entry["challenge_id"] == challenge_id

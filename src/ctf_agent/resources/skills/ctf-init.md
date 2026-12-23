@@ -7,3 +7,5 @@ Prepare JSON with name, source (label and text), and challenges with stable IDs 
 Review ambiguous challenge identities or scope with the player. Send the proposal through stdin to `ctf-agent init --json` in the selected event folder. Report the event, challenge IDs, and any unknown fields that need confirmation. Use ctf-update to extend a previously imported event.
 
 Record known multipart structure with parts containing explicit IDs, required booleans, and optional point awards. Supply score_policy only when the organizer defines a supported rule. Preserve the original scoring wording.
+
+For an explicit CTFd base URL, verify organizer permission for platform access and review the event fields as usual. The proposal may contain an empty challenges list. Send it to `ctf-agent init --ctfd URL --json` to import the board. Private events can use a player-provisioned local secret file via `--token-file PATH`. Never request the token itself. Explain that opening a task can be logged by CTFd and downloads supported attachments unless disabled with `--no-files`. Confirm the intended workspace before connecting. Preserve the normal proposal workflow for manual events.

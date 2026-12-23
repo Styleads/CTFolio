@@ -172,7 +172,7 @@ def test_newer_marker_unchanged_on_rejected_operations(workspace):
     directory = event / ".ctf"
     directory.mkdir()
     marker = directory / "event.json"
-    marker.write_text('{"schema_version":3}')
+    marker.write_text('{"schema_version":4}')
     original = marker.read_bytes()
     call("init", payload=fixture, expect="unsupported_schema")
     call("context", CHALLENGE, expect="unsupported_schema")

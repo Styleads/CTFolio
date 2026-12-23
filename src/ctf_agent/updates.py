@@ -149,6 +149,9 @@ def apply_changes(event, raw):
             state["challenges"].append(deepcopy(added))
             differences.append({"scope": f"{added['id']}/identity", "before": None, "after": added})
         elif kind == "challenge":
+            prior = challenge.get("platform_id")
+            if prior in event.get("platform", {}).get("observed", {}) and change["set"].get("platform_id", prior) != prior:
+                invalid("A linked challenge's platform ID is fixed.")
             deltas = update_challenge(challenge, change["set"])
             differences.extend(deltas)
             if any(
@@ -183,7 +186,7 @@ def apply_changes(event, raw):
                     raise WorkspaceError("receipt_conflict", "This receipt requires a correction to the original purchase.")
             differences.extend(record_patch(event["hint_purchases"], {receipt_id: purchase}, f"{selected}/purchases"))
     # Validate the assembled projection against the same limits used on reopen.
-    proposal(state)
+    proposal(state, extended=event["schema_version"] == 3)
     scopes = [item["scope"] for item in differences]
     if len(scopes) != len(set(scopes)):
         invalid("An update cannot change the same field or receipt twice.")

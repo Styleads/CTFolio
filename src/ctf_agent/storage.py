@@ -105,8 +105,8 @@ def write_record(path, record):
 
 
 @contextmanager
-def writer_lock(directory, *, wait=True):
-    fd = regular_fd(directory / "event.lock", os.O_CREAT | os.O_RDWR)
+def writer_lock(directory, *, wait=True, name="event.lock"):
+    fd = regular_fd(directory / name, os.O_CREAT | os.O_RDWR)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)

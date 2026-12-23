@@ -75,4 +75,8 @@ def inspect_event(root, warnings):
         if (not prior or previous_report(root / "walkthrough.md") is None
                 or prior["event_revision"] != data["revision"] or prior["challenge_revisions"] != revisions):
             warnings.append({"code": "finish_pending", "message": "Check original records, then rerun finish to rebuild the private report."})
-    return {"root": str(root), "revision": data["revision"], "challenges_checked": checked, "migrations": upgrades}
+    result = {"root": str(root), "revision": data["revision"], "challenges_checked": checked, "migrations": upgrades}
+    if data.get("platform"):
+        from .sync import status
+        result["platform"] = status(root, data)
+    return result

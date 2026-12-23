@@ -7,3 +7,5 @@ Construct one JSON request with request_id, expected_revision, source, and chang
 For hints, separate hint_offer from hint_purchase. Require the player's confirmation of the actual cost and receipt ID. Never initiate a purchase. For attachments, have the player place a file in challenges/ID/files. Send name, request_id, and expected_revision to `ctf-agent attachments ID --json` and then with `--apply` to preserve the original. Treat registered attachments as inert bytes. Never execute, unpack, or activate them.
 
 Use an event change for a player-supplied official_score with value, timestamp, and source. Keep the official balance separate from local scoring inputs. Use correct-result for a player-confirmed submission correction and link it to the current effective submission ID.
+
+When asked to refresh a linked CTFd board, use ctf-sync. Continue to use typed organizer updates for pasted announcements and other manual corrections.

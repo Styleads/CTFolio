@@ -27,3 +27,4 @@ walkthrough.redacted.md
 /.idea/
 /.env
 /.env.local
+.ctfd_secret_key

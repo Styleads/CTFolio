@@ -32,9 +32,9 @@ def cli_table_rows(body):
 
 def test_skill_names_documented_in_readme_and_commands_doc():
     skills = sorted(path.stem for path in SKILLS_DIR.glob("ctf-*.md"))
-    assert len(skills) == 15
+    assert len(skills) == 17
     readme_text = section(README.read_text(encoding="utf-8"), "Client commands")
-    chat_text = section(COMMANDS_DOC.read_text(encoding="utf-8"), "Chat commands (15 skills)")
+    chat_text = section(COMMANDS_DOC.read_text(encoding="utf-8"), "Chat commands (17 skills)")
     for skill in skills:
         assert f"`{skill}`" in readme_text, f"{skill} missing from README.md Client commands"
         assert f"`{skill}`" in chat_text, f"{skill} missing from docs/commands.md Chat commands"
@@ -43,7 +43,7 @@ def test_skill_names_documented_in_readme_and_commands_doc():
 def test_cli_subcommands_and_flags_documented():
     parser = arguments()
     docs = COMMANDS_DOC.read_text(encoding="utf-8")
-    cli_section = section(docs, "CLI subcommands (25)")
+    cli_section = section(docs, "CLI subcommands (27)")
     rows = cli_table_rows(cli_section)
 
     global_opts = [

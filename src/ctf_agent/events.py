@@ -9,18 +9,25 @@ from .storage import (
 )
 
 EVENT_SCHEMA = 2
+LINKED_SCHEMA = 3
 
 
 def load_event(root):
     marker = root / ".ctf"
     ensure_directory(marker)
     try:
-        event = read_record(marker / "event.json", (1, EVENT_SCHEMA))
+        event = read_record(marker / "event.json", (1, EVENT_SCHEMA, LINKED_SCHEMA))
     except FileNotFoundError:
         raise WorkspaceError("missing_context", "The event marker is missing.") from None
     try:
         UUID(event["event_id"])
-        proposal(event["import"])
+        extended = event["schema_version"] == LINKED_SCHEMA
+        proposal(event["import"], extended=extended)
+        if "platform" in event:
+            from .ctfd import validate_platform
+            if not extended:
+                raise ValueError
+            validate_platform(event["platform"], event["current"])
         revision = event["revision"]
         if type(revision) is not int:
             raise ValueError
@@ -28,7 +35,7 @@ def load_event(root):
             if revision != 1:
                 raise ValueError
         else:
-            proposal(event["current"])
+            proposal(event["current"], extended=extended)
             if (
                 type(event["updates"]) is not list or revision != len(event["updates"]) + 1
                 or type(event["work_revisions"]) is not dict
@@ -82,11 +89,11 @@ def load_event(root):
 
 
 def current(event):
-    return event["current"] if event["schema_version"] == EVENT_SCHEMA else event["import"]
+    return event["current"] if event["schema_version"] != 1 else event["import"]
 
 
 def upgrade_record(event):
-    if event["schema_version"] == EVENT_SCHEMA:
+    if event["schema_version"] != 1:
         return event
     return {
         **event, "schema_version": EVENT_SCHEMA, "current": proposal(event["import"]),
@@ -105,8 +112,8 @@ def backup_legacy(root):
         atomic_write(path, original)
 
 
-def initialize(root, raw):
-    imported = proposal(raw)
+def initialize(root, raw, *, platform=None, event_id=None):
+    imported = proposal(raw, extended=platform is not None)
     marker = root / ".ctf"
     marker_file = marker / "event.json"
     if marker_file.exists() or marker_file.is_symlink():
@@ -116,13 +123,19 @@ def initialize(root, raw):
     with writer_lock(marker):
         if marker_file.exists() or marker_file.is_symlink():
             event = load_event(root)
-            if proposal(event["import"]) != imported:
+            if (proposal(event["import"], extended=event["schema_version"] == LINKED_SCHEMA) != imported
+                    or event.get("platform") != platform):
                 raise WorkspaceError("event_exists", "This workspace has a different import. Use update to extend it.")
         else:
-            event = upgrade_record({
-                "schema_version": 1, "event_id": str(uuid4()), "revision": 1,
+            event = {
+                "schema_version": 1, "event_id": event_id or str(uuid4()), "revision": 1,
                 "created_at": utc_now(), "import": imported,
-            })
+            }
+            if platform is not None:
+                event.update(schema_version=LINKED_SCHEMA, platform=platform, current=imported,
+                             updates=[], work_revisions={}, attachments={}, hint_purchases={})
+            else:
+                event = upgrade_record(event)
             write_record(marker_file, event)
     return {
         "event_id": event["event_id"], "revision": event["revision"], "name": imported["name"],

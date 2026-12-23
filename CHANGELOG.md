@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Expanded the `README.md` command summary to all 15 chat commands in workflow order, and added scannable chat and `ctf-agent` CLI reference tables (plus a doc-drift test) to `docs/commands.md`.
+- Added optional CTFd board import, `ctf-sync`, and a model-free foreground `ctf-watch`. Linked events can fetch statements and register supported attachments on demand. Schema 3 stores linked-event state. See the [CTFd guide](docs/ctfd.md) for setup and rollback.
+
+- Expanded the `README.md` command summary to cover the chat commands in workflow order, and added scannable chat and `ctf-agent` CLI reference tables (plus a doc-drift test) to `docs/commands.md`.
 
 ## 0.1.1 - 2026-12-22
 

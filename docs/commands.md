@@ -10,7 +10,7 @@ Successful operations exit with code 0. Failed operations exit with code 1 and a
 
 Common error codes include `missing_context`, `unknown_challenge`, `ambiguous_challenge`, `stale_revision`, `request_conflict`, `action_denied`, `unsafe_path`, `corrupt_data`, `unsupported_schema`, and `access_denied`. Warnings are objects with `code` and `message`.
 
-## Chat commands (15 skills)
+## Chat commands (17 skills)
 
 Prefix chat commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` in Codex. Options such as `candidate_id`, `part_id`, and `contribution` are **chat/JSON stdin inputs**, not CLI flags. Use real CLI flags only with `ctf-agent` or where noted below.
 
@@ -30,9 +30,11 @@ Prefix chat commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` 
 | `ctf-learn` | Review proposals or search query | `learn` | Approve, edit, merge, or reject reusable lessons after finish, or search approved local lessons. |
 | `ctf-export` | `PATH` (`--event`, `--include-flags`, `--include-files`, `--include-text`) | `export` | Preview or write a portable profile or selected event transfer bundle (plaintext). |
 | `ctf-import` | `PATH` (`--into DIR`, `--trust-lessons`) | `import` | Validate, preview, and safely restore a profile or event bundle without executing its contents. |
+| `ctf-sync` | Preview, refresh, or link CTFd | `sync` | Manage the optional event connection and import organizer material. |
+| `ctf-watch` | Optional polling interval | `watch` | Run board synchronization in a foreground terminal. |
 | `ctf-doctor` | Optional `--event PATH` | `doctor` | Run read-only checks for adapter conflicts, inventory access, locks, missing originals, and damaged records. |
 
-## CLI subcommands (25)
+## CLI subcommands (27)
 
 Global and common flags: `--help` and `--version` (top-level); `--json` on all commands; `--event PATH` on all subcommands except `import` (which uses `--into`). For `export`, put the bundle `PATH` before `--event [ROOT]`. All options must be spelled out in full.
 
@@ -44,22 +46,24 @@ Global and common flags: `--help` and `--version` (top-level); `--json` on all c
 | `setup` | — | `--apply`, `--refresh`, `--tool TOOL`, `--install TOOL`, `--decline TOOL` (`python`, `git`, `jq`, `pdfinfo`, `tesseract`, `ffprobe`) | — | Preview or save tool inventory and manage selected package decisions. |
 | `doctor` | — | common only | — | Diagnose registration, inventory, locks, backups, and event records without writes. |
 | `profile` | — | common only | — | Show local XDG config/data/state roots and cached environment inventory. |
-| `init` | — | common only | JSON | Initialize an event from a typed JSON proposal. |
+| `init` | — | `--ctfd URL`, `--token-file PATH`, `--storage-origin URL`, `--no-files` | JSON | Initialize an event from a typed JSON proposal. |
 | `update` | — | `--apply`, `--official-correction` | JSON | Preview or apply typed organizer updates, hint records, and official corrections. |
 | `attachments` | `CHALLENGE_ID` | `--apply` | JSON | Preview or register an inbox file from `challenges/ID/files/`. |
+| `sync` | Optional challenge selector | `--apply`, `--full`, `--status`, `--connect URL`, `--disconnect`, `--token-file PATH`, `--storage-origin URL`, `--map REMOTE=LOCAL`, `--resolve POLICY`, `--no-files` | — | Preview or apply CTFd changes. |
+| `watch` | — | `--interval SECONDS` | — | Refresh a linked board in the foreground. JSON output uses one envelope per line. |
 | `history` | — | `--revision REV` | — | List recent event audit metadata or inspect one source revision. |
-| `triage` | — | common only | — | Rank available challenges and list blocked work. |
-| `status` | — | common only | — | Summarize progress, participation, blockers, and official vs. local scores. |
+| `triage` | — | `--offline` | — | Rank available challenges and list blocked work. |
+| `status` | — | `--offline` | — | Summarize progress, participation, blockers, and official vs. local scores. |
 | `review` | `CHALLENGE_ID` | `--compare`, `--event-revision REV`, `--challenge-revision REV`, `--practice` | — | Read primary evidence first, or compare with earlier notes at matching revisions. |
 | `correct-result` | `CHALLENGE_ID` | `--practice` | JSON | Record a sourced correction superseding an earlier confirmed result. |
-| `context` | `CHALLENGE_ID` | `--practice` | — | Read current rules, statement, revisions, checkpoint, attempts, and candidate states. |
+| `context` | `CHALLENGE_ID` | `--offline`, `--practice` | — | Read current rules, statement, revisions, checkpoint, attempts, and candidate states. |
 | `solve` | `CHALLENGE_ID` | common only | JSON | Start a challenge attempt and return its `attempt_id`. |
-| `resume` | `CHALLENGE_ID` | `--begin` or `--brief` (exclusive), `--practice` | JSON with `--begin` | Read challenge context, start a new client/practice attempt, or emit a shareable brief. |
+| `resume` | `CHALLENGE_ID` | `--offline`, `--begin` or `--brief` (exclusive), `--practice` | JSON with `--begin` | Read challenge context, start a new client/practice attempt, or emit a shareable brief. |
 | `checkpoint` | `CHALLENGE_ID` | `--practice` | JSON | Save a timestamped observation, failed approach, review, blocker, or next step. |
 | `candidate` | `CHALLENGE_ID` | `--practice` | JSON | Store a private candidate string under the active attempt. |
 | `reject` | `CHALLENGE_ID` | `--practice` | JSON | Record a player-confirmed rejection for a candidate. |
-| `accept` | `CHALLENGE_ID` | `--practice` | JSON | Record a player-confirmed acceptance (candidate, manual value, or teammate credit). |
-| `finish` | — | `--draft`, `--redacted`, `--include-answers` | — | Snapshot live outcomes and generate `walkthrough.md` (and optional redacted summary). |
+| `accept` | `CHALLENGE_ID` | `--practice`, `--refresh` | JSON | Record a player-confirmed acceptance (candidate, manual value, or teammate credit). |
+| `finish` | — | `--offline`, `--refresh`, `--draft`, `--redacted`, `--include-answers` | — | Snapshot live outcomes and generate `walkthrough.md` (and optional redacted summary). |
 | `export` | `PATH` (optional with `--event ROOT`) | `--event [ROOT]`, `--apply`, `--include-flags`, `--include-files`, `--include-text` | — | Preview or write a portable profile or event transfer bundle. |
 | `import` | `PATH` | `--apply`, `--into DIR`, `--trust-lessons` | — | Validate and preview or restore a CTFolio profile or event bundle. |
 | `learn` | — | `--search [QUERY]` or `--apply` (exclusive) | JSON with `--apply` | List pending lesson proposals, record a review decision, or search approved lessons. |
@@ -112,7 +116,9 @@ Open the event in OpenCode and run `/ctf-resume OSINT-001`. The latest checkpoin
 | `context ID` or `resume ID` | Show the event rules, statement, challenge revision, last committed checkpoint, current attempt, and up to the ten most recently added candidate IDs with states. Include profile inventory when readable. |
 | `finish` | Build or refresh `walkthrough.md` with one section per challenge. Requires `private_reporting` to be explicitly `allowed`. |
 
-The event proposal requires `name`, `source` with `label` and exact `text`, and an array of 1–100 `challenges`. Each challenge requires a unique `id` such as `OSINT-001` and a `title`. Category and statement can be omitted or null. Nonnegative integer `points` are optional and remain null when unknown. An optional `timezone` uses an IANA identifier. The `rules` object can record `ai_assistance`, `private_reporting`, `autonomy`, `external_sharing`, `platform_access`, `submission`, `hint_use`, `author_contact`, `writeup_authorship`, `disclosure`, and `publication_embargo`. Use `allowed`, `prohibited`, `conditional`, or `unknown`, or an object with `status` and `conditions`. Omitted rule states are unknown. Supply valid UTF-8 JSON through stdin. Unknown fields fail validation. [Paper Trail sample input](../tests/fixtures/paper-trail.json)
+For `init --ctfd URL`, the initial challenge list can be empty and the merged inventory can contain up to 500 challenges. See the [CTFd guide](ctfd.md) for permissions and refresh behavior.
+
+The manual event proposal requires `name`, `source` with `label` and exact `text`, and an array of 1–100 `challenges`. Each challenge requires a unique `id` such as `OSINT-001` and a `title`. Category and statement can be omitted or null. Nonnegative integer `points` are optional and remain null when unknown. An optional `timezone` uses an IANA identifier. The `rules` object can record `ai_assistance`, `private_reporting`, `autonomy`, `external_sharing`, `platform_access`, `submission`, `hint_use`, `author_contact`, `writeup_authorship`, `disclosure`, and `publication_embargo`. Use `allowed`, `prohibited`, `conditional`, or `unknown`, or an object with `status` and `conditions`. Omitted rule states are unknown. Supply valid UTF-8 JSON through stdin. Unknown fields fail validation. [Paper Trail sample input](../tests/fixtures/paper-trail.json)
 
 The profile reads `${XDG_STATE_HOME:-$HOME/.local/state}/ctf-agent/tools.json`. A minimal record is `{"schema_version":1,"tools":[{"tool_id":"document-reader","status":"available"}]}`. Supported statuses are `available`, `unavailable`, and `inaccessible`. Missing or unreadable inventory produces a warning and a null value. Legacy single-profile inventories remain readable. After setup, the helper selects the inventory for the current environment.
 

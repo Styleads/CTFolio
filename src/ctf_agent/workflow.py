@@ -69,8 +69,12 @@ def blockers(event, challenge, record, results):
     ai_rule = rules_for(event, challenge).get("ai_assistance")
     if ai_rule != "allowed":
         reasons.append({"code": "AI_RULE", "status": ai_rule})
+    platform = event.get("platform", {})
+    remote = challenge.get("platform_id")
+    if remote in platform.get("unavailable", ()):
+        reasons.append({"code": "PLATFORM_UNAVAILABLE"})
     if challenge["statement"] is None:
-        reasons.append({"code": "MISSING_STATEMENT"})
+        reasons.append({"code": "DETAIL_NOT_FETCHED" if remote in platform.get("observed", {}) else "MISSING_STATEMENT"})
     registered = {item["name"] for item in list_attachments(event, challenge_id)}
     missing = [name for name in challenge.get("attachments", ()) if name not in registered]
     if missing:
