@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-23
+
+- Use `ctf-init` with a CTFd URL or link an existing event. Public boards and player tokens in private local files are supported. Manual events work offline.
+- Run `ctf-agent repair --apply` after upgrading and reload your client to install both new commands. The CLI supports `sync` and `watch`. Watch emits one JSON envelope per line with `--json`.
+- Back up the full workspace before linking. Linked events and transfers with zero or more than 100 challenges require a schema 3 reader. Restore a pre-link backup for rollback to v0.1.1.
+
 - Added optional CTFd board import, `ctf-sync`, and a model-free foreground `ctf-watch`. Linked events can fetch statements and register supported attachments on demand. Schema 3 stores linked-event state. See the [CTFd guide](docs/ctfd.md) for setup and rollback.
 
 - Expanded the `README.md` command summary to cover the chat commands in workflow order, and added scannable chat and `ctf-agent` CLI reference tables (plus a doc-drift test) to `docs/commands.md`.

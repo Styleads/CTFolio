@@ -28,6 +28,8 @@ For an existing event, review a connection with `ctf-agent sync --connect URL`, 
 
 ## Refresh during play
 
+In Codex use `$ctf-sync` and `$ctf-watch`. Claude Code, Antigravity and OpenCode use `/ctf-sync` and `/ctf-watch`. The watch skill guides you to a terminal where you can leave the process running. After upgrading, preview `ctf-agent repair`, run `ctf-agent repair --apply` and reload the client.
+
 | Command | Behavior |
 | --- | --- |
 | `ctf-agent sync` | Preview board changes. |
@@ -47,6 +49,6 @@ Locked previews are counted and skipped. A previously visible challenge can beco
 
 Supported attachments download when challenge details open, with a 64 MiB limit per file and a 256 MiB limit for a full refresh. Registered originals are stored privately in `.ctf/attachments/` under their SHA-256 digest. A sync result gives the relative path. A different digest creates a new version. Treat the contents as untrusted and inspect them only in a suitable isolated environment. For unsupported file locations, conflicting filenames or oversized files, use the event browser and the existing manual registration flow. Signed URLs stay in memory during retrieval. [CTFd file delivery](https://github.com/CTFd/CTFd/blob/3.8.9/CTFd/views.py#L393)
 
-This preview targets the CTFd 3.8.9 API. Custom challenge plugins, SSO, disabled player tokens, and deployments that change the API response can require the manual workflow. Result confirmations and the local scoring policy remain player-controlled.
+CTFolio 0.2.0 was tested with synthetic public and private boards on CTFd 3.8.9 over HTTPS. Custom challenge plugins, SSO, disabled player tokens, and deployments that change the API response can require the manual workflow. Result confirmations and the local scoring policy remain player-controlled.
 
 Linked events use schema 3. Linking an older event saves a private copy of its prior marker. Before upgrading, back up the complete workspace. To roll back to v0.1.1, restore a matching pre-link workspace backup. To carry later work forward locally, export a bundle and import it using a compatible helper. Connection permissions and credentials are local to the original workspace. A restored event must be explicitly linked again.
