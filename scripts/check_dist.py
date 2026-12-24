@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
 MODULES = {
-    "bundles.py", "event_transfer.py", "profile_transfer.py", "ctfd.py", "sync.py",
+    "bundles.py", "event_transfer.py", "profile_transfer.py", "ctfd.py", "sync.py", "board_history.py",
     "__init__.py", "__main__.py", "challenges.py", "cli.py", "events.py",
     "models.py", "paths.py", "reports.py", "storage.py", "doctor.py", "environment.py", "installation.py",
     "attachments.py", "updates.py", "workflow.py", "finish_state.py", "learning.py",

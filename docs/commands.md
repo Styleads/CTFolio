@@ -49,7 +49,7 @@ Global and common flags: `--help` and `--version` (top-level); `--json` on all c
 | `init` | — | `--ctfd URL`, `--token-file PATH`, `--storage-origin URL`, `--no-files` | JSON | Initialize an event from a typed JSON proposal. |
 | `update` | — | `--apply`, `--official-correction` | JSON | Preview or apply typed organizer updates, hint records, and official corrections. |
 | `attachments` | `CHALLENGE_ID` | `--apply` | JSON | Preview or register an inbox file from `challenges/ID/files/`. |
-| `sync` | Optional challenge selector | `--apply`, `--full`, `--status`, `--connect URL`, `--disconnect`, `--token-file PATH`, `--storage-origin URL`, `--map REMOTE=LOCAL`, `--resolve POLICY`, `--no-files` | — | Preview or apply CTFd changes. |
+| `sync` | Optional challenge selector | `--apply`, `--full`, `--status`, `--changes`, `--ack TOKEN`, `--connect URL`, `--disconnect`, `--token-file PATH`, `--storage-origin URL`, `--map REMOTE=LOCAL`, `--resolve POLICY`, `--no-files` | — | Preview, apply, review or acknowledge CTFd changes. |
 | `watch` | — | `--interval SECONDS` | — | Refresh a linked board in the foreground. JSON output uses one envelope per line. |
 | `history` | — | `--revision REV` | — | List recent event audit metadata or inspect one source revision. |
 | `triage` | — | `--offline` | — | Rank available challenges and list blocked work. |

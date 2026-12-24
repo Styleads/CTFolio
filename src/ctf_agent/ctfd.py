@@ -69,6 +69,9 @@ class RateLimited(WorkspaceError):
         self.retry_after = retry_after
 
 
+UNSUPPORTED_STATEMENT = "CTFd did not supply a supported statement."
+
+
 class Client:
     def __init__(self, base, token=None, storage_origins=()):
         self.base = base_url(base)
@@ -204,7 +207,7 @@ class Client:
             statement = re.sub(r"(?i)(?:https?://|/files/)[^\s<>\x22]+\?[^\s<>\x22]+", "[URL query omitted]", statement)
             fields["statement"] = statement if statement.strip() else None
         else:
-            warnings.append("CTFd did not supply a supported statement.")
+            warnings.append(UNSUPPORTED_STATEMENT)
         files = entry.get("files")
         references = {}
         if isinstance(files, list) and len(files) <= 100:

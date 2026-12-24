@@ -28,6 +28,12 @@ def load_event(root):
             if not extended:
                 raise ValueError
             validate_platform(event["platform"], event["current"])
+            opened = event.get("opened_details", [])
+            if not isinstance(opened, list) or not set(opened) <= event["platform"]["observed"].keys():
+                raise ValueError
+            if "board_tracking" in event:
+                from .board_history import validate
+                validate(event["board_tracking"])
         revision = event["revision"]
         if type(revision) is not int:
             raise ValueError
@@ -112,7 +118,7 @@ def backup_legacy(root):
         atomic_write(path, original)
 
 
-def initialize(root, raw, *, platform=None, event_id=None):
+def initialize(root, raw, *, platform=None, event_id=None, board_tracking=None):
     imported = proposal(raw, extended=platform is not None)
     marker = root / ".ctf"
     marker_file = marker / "event.json"
@@ -136,6 +142,8 @@ def initialize(root, raw, *, platform=None, event_id=None):
                              updates=[], work_revisions={}, attachments={}, hint_purchases={})
             else:
                 event = upgrade_record(event)
+            if board_tracking is not None:
+                event["board_tracking"] = board_tracking
             write_record(marker_file, event)
     return {
         "event_id": event["event_id"], "revision": event["revision"], "name": imported["name"],

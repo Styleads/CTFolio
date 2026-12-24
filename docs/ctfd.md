@@ -33,6 +33,8 @@ In Codex use `$ctf-sync` and `$ctf-watch`. Claude Code, Antigravity and OpenCode
 | Command | Behavior |
 | --- | --- |
 | `ctf-agent sync` | Preview board changes. |
+| `ctf-agent sync --changes` | Read unread board changes and get a token for the displayed history. |
+| `ctf-agent sync --ack TOKEN` | Acknowledge that history locally. Changes recorded since it was displayed stay unread. |
 | `ctf-agent sync --apply` | Refresh visible challenge names, categories, and point values. |
 | `ctf-agent sync ID --apply` | Open a selected challenge and refresh its statement and files. |
 | `ctf-agent sync --full --apply` | Open visible linked challenges and refresh their statements and files. Use `--no-files` to skip downloads on this run. |
@@ -42,6 +44,10 @@ In Codex use `$ctf-sync` and `$ctf-watch`. Claude Code, Antigravity and OpenCode
 Status and triage refresh a linked board after one minute. Opening or resuming a challenge through its context fetches details at most once every five minutes after success. Use `--offline` on status, triage, context and resume to read cached local records. Use `ctf-agent finish --refresh` to request a final board update while platform access is available.
 
 The foreground watch uses zero model calls and refreshes the board only. The default interval makes about 60 board requests per hour. Choose a longer interval if required by the organizer. Requests back off after transient failures and honor rate limits. CTFd 3.8.9 may record a challenge as opened when its detail endpoint is called, including selected detail previews and a full refresh. [CTFd challenge endpoint](https://github.com/CTFd/CTFd/blob/3.8.9/CTFd/api/v1/challenges.py)
+
+Status and triage show an unread count and preview. Run `sync --changes` for the full history. The history includes separate disappearance and return entries even when both occur between views. Watch and ordinary reads leave acknowledgment to the player. Eligible unopened challenges appear in triage with a selected detail command.
+
+Run `ctf-agent doctor --event PATH --json` for offline diagnostics, including board and detail timestamps, retry times and attachment completion. If files are missing, refresh the selected challenge or register them manually.
 
 Locked previews are counted and skipped. A previously visible challenge can become unavailable. CTFolio keeps its local records and reuses the challenge ID when it returns. An empty board can indicate a competition has yet to open. On later empty responses, CTFolio preserves existing challenge availability. For an organizer change that conflicts with a local edit, use `sync ID --apply --resolve keep-local` or `--resolve use-remote` after reviewing the affected fields.
 

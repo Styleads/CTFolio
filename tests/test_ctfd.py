@@ -22,6 +22,7 @@ def args(**values):
 @pytest.fixture
 def linked(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     root = tmp_path / "event"
     root.mkdir()
     source = {"name": "Synthetic", "source": {"label": "Test", "text": "Synthetic rules"},
@@ -215,10 +216,13 @@ def test_cli_auto_refresh_and_offline(linked, monkeypatch):
     root, source, fake = linked
     monkeypatch.chdir(root)
     monkeypatch.setattr(cli, "input_object", lambda: source)
+    now = [1000]
+    monkeypatch.setattr(sync.time, "time", lambda: now[0])
     cli.run(cli.arguments().parse_args(["init", "--ctfd", BASE]))
     fake.tasks["ctfd:42"] = task()
     result, _ = cli.run(cli.arguments().parse_args(["status", "--offline"]))
     assert result["counts"]["UNATTEMPTED"] == 0
+    now[0] += sync.BOARD_TTL
     result, _ = cli.run(cli.arguments().parse_args(["status"]))
     assert result["counts"]["UNATTEMPTED"] == 1
     assert not any(kind == "detail" for kind, _ in fake.calls)
@@ -321,3 +325,159 @@ def test_partial_pagination_does_not_hide_previous_tasks(monkeypatch):
     monkeypatch.setattr(client, "response", lambda url: next(pages))
     with pytest.raises(WorkspaceError, match="incomplete"):
         client.board()
+
+
+def test_board_changes_cross_client_acknowledgment(linked, monkeypatch):
+    from ctf_agent import cli
+
+    root, source, fake = linked
+    monkeypatch.chdir(root)
+
+    def command(*arguments):
+        return cli.run(cli.arguments().parse_args(arguments))[0]
+
+    fake.tasks.update({"ctfd:42": task(), "ctfd:43": None})
+    sync.init(root, source, args())
+    fake.tasks.update({"ctfd:42": None, "ctfd:43": task(), "ctfd:44": task()})
+    output = []
+
+    def interrupt(_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sync.time, "sleep", interrupt)
+    assert sync.watch(root, 60, lambda data, _: output.append(data))[0]["reason"] == "interrupted"
+    assert {item["kind"] for item in output[1]["board_changes"]} == {"unavailable", "unlocked", "new"}
+    shown = command("sync", "--changes")
+    assert len(shown["changes"]) == 3
+    assert command("status", "--offline")["platform"]["unread_count"] == 3
+    assert command("triage", "--offline")["platform"]["unread_count"] == 3
+    fake.tasks["ctfd:42"] = task("Corrected title", 75)
+    command("sync", "--apply")
+    before = events.load_event(root)["revision"]
+    command("sync", "--apply")
+    assert events.load_event(root)["revision"] == before
+    token = shown["ack_token"]
+    command("sync", "--ack", token)
+    command("sync", "--ack", token)
+    unread = command("sync", "--changes")["changes"]
+    assert [item["kind"] for item in unread] == ["returned", "renamed", "points"]
+
+
+def test_offline_doctor_and_unopened_triage(linked, monkeypatch):
+    from ctf_agent import cli
+
+    root, source, fake = linked
+    source["rules"]["ai_assistance"] = "allowed"
+    fake.tasks["ctfd:42"] = task()
+    now = [2000]
+    monkeypatch.setattr(sync.time, "time", lambda: now[0])
+    monkeypatch.chdir(root)
+    sync.init(root, source, args())
+
+    def command(*arguments):
+        return cli.run(cli.arguments().parse_args(arguments))[0]
+
+    calls = list(fake.calls)
+    choice = command("triage", "--offline")["choices"][0]
+    assert choice["detail_state"] == "UNOPENED"
+    assert fake.calls == calls
+    fake.statement = None
+    command("sync", choice["id"], "--apply", "--no-files")
+    assert command("triage", "--offline")["blocked"][0]["reasons"][0]["code"] == "MISSING_STATEMENT"
+    check = command("doctor")["event"]["platform"]["details"][choice["id"]]
+    assert check["last_success"] == 2000
+    assert check["downloads"] == "disabled"
+
+    def failed_download(*args, **kwargs):
+        raise WorkspaceError("platform_unavailable", "private-test-sentinel")
+
+    monkeypatch.setattr(ctfd.Client, "get", failed_download)
+    command("sync", choice["id"], "--apply")
+
+    def failed_board(*args, **kwargs):
+        raise WorkspaceError("platform_access", "private-test-sentinel")
+
+    monkeypatch.setattr(ctfd.Client, "board", failed_board)
+    now[0] += sync.BOARD_TTL
+    with pytest.raises(WorkspaceError, match="private-test-sentinel"):
+        command("sync", "--apply")
+    platform = command("doctor")["event"]["platform"]
+    assert platform["board"]["stale"]
+    assert platform["board"]["outcome"] == "platform_access"
+    assert platform["board"]["last_success"] == 2000
+    assert platform["board"]["last_attempt"] == now[0]
+    assert platform["details"][choice["id"]]["downloads"] == "partial"
+    assert platform["details"][choice["id"]]["missing_files"] == ["receipt.txt"]
+    assert "private-test-sentinel" not in json.dumps(platform)
+
+
+def test_watch_waits_then_recovers_and_rejects_duplicate(linked, monkeypatch):
+    from ctf_agent.storage import writer_lock
+
+    root, source, fake = linked
+    sync.init(root, source, args())
+    original_board = ctfd.Client.board
+    attempts = []
+
+    def board(client):
+        attempts.append(None)
+        if len(attempts) <= 2:
+            raise WorkspaceError("platform_unavailable", "Connection lost.")
+        return original_board(client)
+
+    monkeypatch.setattr(ctfd.Client, "board", board)
+    now = [0]
+    monkeypatch.setattr(sync.time, "monotonic", lambda: now[0])
+
+    def advance(delay):
+        if len(attempts) >= 3:
+            raise KeyboardInterrupt
+        now[0] += delay
+
+    monkeypatch.setattr(sync.time, "sleep", advance)
+    with writer_lock(root / ".ctf", name="ctfd-watch.lock"):
+        with pytest.raises(WorkspaceError, match="writer is active"):
+            sync.watch(root, 60, lambda *_: pytest.fail("Second watcher started."))
+    output = []
+    sync.watch(root, 60, lambda data, _: output.append(data["status"]))
+    assert output == ["watching", "waiting", "recovered"]
+    assert events.load_event(root)["revision"] == 1
+
+
+def test_board_history_survives_interruption_and_stays_private(linked, monkeypatch):
+    from ctf_agent import board_history
+    from ctf_agent.storage import read_record, write_record
+
+    root, source, fake = linked
+    fake.tasks["ctfd:42"] = task("Private board title sentinel")
+    sync.init(root, source, args())
+    marker = root / ".ctf" / "event.json"
+    legacy = read_record(marker, 3)
+    legacy.pop("board_tracking")
+    write_record(marker, legacy)
+    sync.refresh(root, apply=True)
+    assert events.load_event(root)["revision"] == 1
+    fake.tasks["ctfd:42"] = task("New title")
+
+    def fail(path, record):
+        if path == marker:
+            raise OSError("interrupted before replacement")
+        write_record(path, record)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sync, "write_record", fail)
+        with pytest.raises(OSError, match="interrupted"):
+            sync.refresh(root, apply=True)
+    assert not board_history.unread(root, events.load_event(root))["changes"]
+
+    sync.refresh(root, apply=True)
+    current = events.load_event(root)
+    unread = board_history.unread(root, current)
+    assert [item["kind"] for item in unread["changes"]] == ["renamed"]
+    portable = json.dumps(event_transfer.portable_marker(current, False, False))
+    assert "board_changes" not in portable
+    assert "Private board title sentinel" not in portable
+    other_profile = root.parent / "second-profile"
+    board_history.acknowledge(root, current, unread["ack_token"])
+    monkeypatch.setenv("XDG_STATE_HOME", str(other_profile))
+    assert board_history.unread(root, current) == unread

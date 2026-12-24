@@ -78,5 +78,5 @@ def inspect_event(root, warnings):
     result = {"root": str(root), "revision": data["revision"], "challenges_checked": checked, "migrations": upgrades}
     if data.get("platform"):
         from .sync import status
-        result["platform"] = status(root, data)
+        result["platform"] = status(root, data, details=True)
     return result

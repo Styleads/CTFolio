@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Review and explicitly acknowledge unread CTFd changes across clients. Foreground watch shows challenge IDs, titles, availability and point changes.
+- Select unopened challenges in triage and diagnose freshness, authorization and incomplete downloads offline with doctor.
+
 ## 0.2.0 - 2026-12-23
 
 - Use `ctf-init` with a CTFd URL or link an existing event. Public boards and player tokens in private local files are supported. Manual events work offline.

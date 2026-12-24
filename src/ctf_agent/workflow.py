@@ -7,7 +7,7 @@ from .attachments import list_attachments
 from .challenges import candidate_views, effective_submissions, outcome, read_challenge, read_live, work_state
 from .events import current, find_challenge, load_event, rules_for, work_revision
 from .finish_state import read_finish, require_live
-from .models import utc_now
+from .models import rule_status, utc_now
 from .paths import inventory
 from .storage import WorkspaceError
 
@@ -74,7 +74,11 @@ def blockers(event, challenge, record, results):
     if remote in platform.get("unavailable", ()):
         reasons.append({"code": "PLATFORM_UNAVAILABLE"})
     if challenge["statement"] is None:
-        reasons.append({"code": "DETAIL_NOT_FETCHED" if remote in platform.get("observed", {}) else "MISSING_STATEMENT"})
+        observed = platform.get("observed", {}).get(remote)
+        opened = remote in event.get("opened_details", ()) or (
+            observed is not None and bool(observed.keys() & {"statement", "attachments"}))
+        unopened = observed is not None and not opened
+        reasons.append({"code": "DETAIL_NOT_FETCHED" if unopened else "MISSING_STATEMENT"})
     registered = {item["name"] for item in list_attachments(event, challenge_id)}
     missing = [name for name in challenge.get("attachments", ()) if name not in registered]
     if missing:
@@ -110,6 +114,13 @@ def overview(root, triage=False):
             ) for part in record["parts"])
             continue
         reasons = blockers(event, challenge, record, results)
+        unopened = triage and any(reason["code"] == "DETAIL_NOT_FETCHED" for reason in reasons)
+        if unopened:
+            reasons = [reason for reason in reasons if reason["code"] != "DETAIL_NOT_FETCHED"]
+            if any(rule_status(rules.get("platform_access", default)) != "allowed" for rules, default in (
+                (state["rules"], None), (challenge.get("rules", {}), "allowed"),
+            )):
+                reasons.append({"code": "PLATFORM_RULE"})
         effort = challenge.get("effort_minutes")
         if finish:
             reasons.append({"code": "EVENT_FINISHED"})
@@ -120,10 +131,11 @@ def overview(root, triage=False):
         if reasons:
             blocked.append({"id": challenge_id, "reasons": reasons})
         else:
-            eligible.append({
-                "id": challenge_id, "points": challenge.get("points"), "effort_minutes": effort,
-                "work_state": "READY" if not record["attempts"] else work_state(record),
-            })
+            choice = {"id": challenge_id, "points": challenge.get("points"), "effort_minutes": effort,
+                      "work_state": "READY" if not record["attempts"] else work_state(record)}
+            if unopened:
+                choice.update(detail_state="UNOPENED", detail_action=f"ctf-agent sync {challenge_id} --apply")
+            eligible.append(choice)
     eligible.sort(key=lambda item: (
         item["effort_minutes"] is None, item["points"] is None, -(item["points"] or 0), item["id"]
     ))

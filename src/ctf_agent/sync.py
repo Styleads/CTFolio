@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from . import attachments, ctfd, events, updates
+from . import attachments, board_history, ctfd, events, updates
 from .finish_state import require_live
 from .models import challenge_spec, proposal, rule_status, utc_now
 from .paths import profile_roots
@@ -178,47 +178,122 @@ def init(root, raw, args):
     for start in range(0, len(changes), 50):
         updates.apply_changes(event, {"changes": changes[start:start + 50], "supersedes": None})
     ctfd.validate_platform(event["platform"], state)
+    board_history.observe({}, event, board, changes, baseline=True)
     config_for(root, event, options)
     try:
-        result = events.initialize(root, state, platform=event["platform"], event_id=event["event_id"])
+        result = events.initialize(root, state, platform=event["platform"], event_id=event["event_id"],
+                                   board_tracking=event.get("board_tracking"))
     except (OSError, WorkspaceError):
         config_path(event).unlink(missing_ok=True)
         raise
+    with writer_lock(root / ".ctf", name="ctfd-refresh.lock"):
+        saved = cache(root, event)
+        if not saved["board"]:
+            board_checked(root, saved, time.time())
     result.update(locked=sum(item is None for item in board.values()), conflicts=conflicts, linked=True)
     return result, warnings
 
 
 def cache(root, event):
-    default = {"schema_version": 1, "connection": event["platform"]["id"], "board": 0,
-               "details": {}, "retry": 0}
+    default = {"schema_version": 2, "connection": event["platform"]["id"], "board": 0,
+               "details": {}, "retry": 0, "checks": {}}
     try:
-        value = read_record(root / ".ctf" / "ctfd-cache.json", 1)
+        value = read_record(root / ".ctf" / "ctfd-cache.json", (1, 2))
         if (value.get("connection") == default["connection"]
                 and type(value.get("board")) in (int, float) and type(value.get("retry")) in (int, float)
                 and isinstance(value.get("details"), dict)
                 and all(type(stamp) in (int, float) for stamp in value["details"].values())):
-            return value
-    except (FileNotFoundError, WorkspaceError):
+            checks = value.get("checks", {})
+            if isinstance(checks, dict) and all(valid_check(item) for item in checks.values()):
+                return {**value, "schema_version": 2, "checks": checks}
+    except (OSError, WorkspaceError):
         pass
     return default
 
 
-def status(root, event):
+RECOVERY = {
+    "platform_disconnected": "Reconnect this workspace with sync --connect.",
+    "platform_credentials": "Check the private player token file.",
+    "platform_access": "Review organizer permission, membership and the player token.",
+    "platform_unavailable": "Check connectivity and retry the refresh.",
+    "platform_response": "Check the event URL and retry the refresh.",
+    "rate_limited": "Wait until the next permitted retry time.",
+    "partial": "Refresh the selected challenge, or register missing files manually.",
+    "disabled": "Review the active download preference or register files manually.",
+}
+
+
+def valid_check(item):
+    return (isinstance(item, dict) and type(item.get("at")) in (int, float)
+            and item.get("outcome") in ("ok", "failed", *RECOVERY)
+            and item.get("downloads") in (None, "complete", "partial", "disabled")
+            and isinstance(item.get("missing", []), list)
+            and all(isinstance(name, str) for name in item.get("missing", [])))
+
+
+def save_cache(root, saved):
+    write_record(root / ".ctf" / "ctfd-cache.json", saved)
+
+
+def board_checked(root, saved, now):
+    saved["board"] = now
+    saved["checks"]["board"] = {"at": now, "outcome": "ok"}
+    save_cache(root, saved)
+
+
+def check_status(stamp, latest, ttl, now, action):
+    stale = bool(stamp and not 0 <= now - stamp < ttl)
+    outcome = latest.get("outcome")
+    download_state = latest.get("downloads")
+    return {"last_success": stamp or None, "last_attempt": latest.get("at"), "stale": stale,
+            "outcome": outcome or ("ok" if stamp else "unchecked"),
+            "downloads": download_state, "missing_files": latest.get("missing", []),
+            "recovery": RECOVERY.get(outcome) or RECOVERY.get(download_state)
+            or (action if stale or not stamp or outcome == "failed" else None)}
+
+
+def status(root, event, *, details=False):
     platform = event.get("platform")
     if not platform:
         return {"linked": False}
+    configuration = None
+    authorization_issue = None
     try:
-        config_for(root, event)
-        authorized = True
+        configuration = config_for(root, event)
     except (WorkspaceError, OSError):
-        authorized = False
+        authorization_issue = "platform_disconnected"
+    if configuration and details:
+        try:
+            if configuration.get("token_file"):
+                token_at(Path(configuration["token_file"]))
+            permission({key: value for key, value in events.current(event).items()
+                        if key not in ("starts_at", "ends_at")})
+        except WorkspaceError as exc:
+            authorization_issue = exc.code
     saved = cache(root, event)
-    return {"linked": True, "authorized": authorized, "url": platform["url"],
-            "last_success": saved["board"] or None, "unavailable": platform["unavailable"]}
+    now = time.time()
+    unread = board_history.unread(root, event)["changes"]
+    result = {"linked": True, "authorized": configuration is not None, "url": platform["url"],
+              "last_success": saved["board"] or None, "unavailable": platform["unavailable"],
+              "board": check_status(saved["board"], saved["checks"].get("board", {}), BOARD_TTL,
+                                    now, "Refresh the board with sync --apply."),
+              "retry_after": saved["retry"] if saved["retry"] > now else None,
+              "authorization_issue": authorization_issue, "recovery": RECOVERY.get(authorization_issue),
+              "unread_count": len(unread), "unread_preview": unread[:5]}
+    if details:
+        result["downloads_disabled"] = configuration.get("no_files") if configuration else None
+        result["details"] = {
+            row["id"]: check_status(saved["details"].get(key), saved["checks"].get(key, {}),
+                                    DETAIL_TTL, now, f"Refresh the selected challenge with sync {row['id']} --apply.")
+            for row in events.current(event)["challenges"]
+            if (key := row.get("platform_id")) in platform["observed"]
+        }
+    return result
 
 
-def save(root, original, event, changes, apply, *, options=None):
-    if not changes and original.get("platform") == event.get("platform"):
+def save(root, original, event, changes, apply, *, options=None, transitions=()):
+    if not changes and all(original.get(field) == event.get(field)
+                           for field in ("platform", "board_tracking", "opened_details")):
         if apply and options is not None:
             config_for(root, event, options)
         return []
@@ -231,6 +306,8 @@ def save(root, original, event, changes, apply, *, options=None):
         label = "CTFd participant API refresh"
         response = {"event_id": event["event_id"], "revision": event["revision"] + 1, "changes": batch,
                     "stale_challenges": stale, "applied": apply}
+        if start == 0 and transitions:
+            response["board_changes"] = transitions
         receipt = {"revision": response["revision"], "request_id": request_id,
                    "request_digest": updates.digest([request_id, group]), "source": {"label": "CTFd", "text": label,
                    "message_id": request_id}, "source_digest": updates.source_fingerprint(label),
@@ -254,6 +331,11 @@ def save(root, original, event, changes, apply, *, options=None):
 
 
 def connect(root, args):
+    with writer_lock(root / ".ctf", wait=False, name="ctfd-refresh.lock") if args.apply else nullcontext():
+        return connect_board(root, args)
+
+
+def connect_board(root, args):
     original = events.load_event(root)
     require_live(root, original)
     permission(events.current(original))
@@ -307,7 +389,12 @@ def connect(root, args):
                     patch["set"].update(change["set"])
                 else:
                     changes.append(change)
-        differences = save(root, latest, event, changes, args.apply, options=options)
+        transitions = board_history.observe(latest, preview, board, changes, baseline="platform" not in latest)
+        if "board_tracking" in preview:
+            event["board_tracking"] = preview["board_tracking"]
+        differences = save(root, latest, event, changes, args.apply, options=options, transitions=transitions)
+    if args.apply:
+        board_checked(root, cache(root, event), time.time())
     return {"changes": [item["scope"] for item in differences], "conflicts": conflicts, "applied": args.apply}, warnings
 
 
@@ -329,8 +416,11 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
         if automatic:
             return {}, []
         raise WorkspaceError("platform_disconnected", "Link this workspace with sync --connect.")
-    if automatic and not status(root, original)["authorized"]:
-        return {}, []
+    if automatic:
+        try:
+            config_for(root, original)
+        except (WorkspaceError, OSError):
+            return {}, []
     require_live(root, original)
     permission(events.current(original))
     configuration = config_for(root, original)
@@ -367,7 +457,6 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                 raise WorkspaceError("platform_access", "This challenge is unavailable.")
 
         guard(current)
-        client = make_client(current["platform"]["url"], configuration)
         cached = cache(root, current)
         now = time.time()
         if cached["retry"] > now:
@@ -375,7 +464,9 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
         stamp = cached["details"].get(key, 0) if selected else cached["board"]
         if automatic and 0 <= now - stamp < (DETAIL_TTL if selected else BOARD_TTL):
             return {"cached": True}, []
+        check_key = key if selected else "board"
         try:
+            client = make_client(current["platform"]["url"], configuration)
             if selected:
                 fields, references, notices = client.detail(key)
                 if resolution:
@@ -385,10 +476,15 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                     fields = {**values, **fields}
             else:
                 board = client.board()
-        except ctfd.RateLimited as exc:
+        except WorkspaceError as exc:
             if apply:
-                cached["retry"] = time.time() + exc.retry_after
-                write_record(root / ".ctf" / "ctfd-cache.json", cached)
+                if isinstance(exc, ctfd.RateLimited):
+                    cached["retry"] = time.time() + exc.retry_after
+                last_download = cached["checks"].get(check_key, {})
+                cached["checks"][check_key] = {
+                    **last_download, "at": now, "outcome": exc.code if exc.code in RECOVERY else "failed",
+                }
+                save_cache(root, cached)
             raise
         with writer_lock(root / ".ctf") if apply else nullcontext():
             latest = events.load_event(root)
@@ -396,26 +492,38 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
             event = deepcopy(latest)
             added = unavailable = returned = []
             locked = None
+            transitions = []
             if selected:
                 changes, conflicts = [], []
                 warnings = [warning("platform_detail", notice) for notice in notices]
                 local = events.find_challenge(event, selected["id"])
                 plan_fields(event, local, fields, changes, conflicts, resolution)
+                event["opened_details"] = sorted(set(event.get("opened_details", ())) | {key})
             else:
                 changes, conflicts, warnings, unavailable, returned = plan_board(event, board)
                 added = [change["challenge"]["id"] for change in changes if change["kind"] == "add_challenge"]
                 locked = sum(item is None for item in board.values())
-            differences = save(root, latest, event, changes, apply)
+                transitions = board_history.observe(latest, event, board, changes)
+            differences = save(root, latest, event, changes, apply, transitions=transitions)
         result = {"changes": [item["scope"] for item in differences], "added": added, "conflicts": conflicts, "unavailable": unavailable,
                   "returned": returned, "locked": locked, "applied": apply, "revision": event["revision"]}
         if not selected:
+            result["board_changes"] = transitions
             result["visible"] = sorted(key for key, value in board.items() if value is not None)
             result["point_changes"] = [item for item in differences if item["scope"].endswith("/points")]
         if not apply:
             return result, warnings
         if selected:
             result["downloads"] = []
-            if not no_files and not configuration["no_files"]:
+            disabled = no_files or configuration["no_files"]
+            file_notices = any(notice != ctfd.UNSUPPORTED_STATEMENT for notice in notices)
+            missing = set(references) | set(fields.get("attachments", ()))
+            checked = {"at": now, "outcome": "ok", "missing": sorted(missing),
+                       "downloads": "disabled" if disabled else "partial" if missing or file_notices else "complete"}
+            cached["details"][key] = time.time()
+            cached["checks"][key] = checked
+            save_cache(root, cached)
+            if not disabled:
                 for name, reference in references.items():
                     if reference is None:
                         continue
@@ -435,6 +543,7 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                         registered = attachments.register(root, selected["id"], {
                             "request_id": str(uuid4()), "expected_revision": latest["revision"], "name": name,
                         }, apply=True, downloaded=content, guard=guard)
+                        missing.discard(name)
                         result["revision"] = registered["revision"]
                         result["downloads"].append({**registered["attachment"], "changed": registered["applied"],
                                                     "path": ".ctf/attachments/" + registered["attachment"]["sha256"]})
@@ -447,17 +556,25 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                         if exc.code in ("platform_disconnected", "event_finished", "event_closed",
                                         "platform_access", "stale_revision"):
                             break
-            if not no_files and not warnings:
-                cached["details"][key] = time.time()
+            checked["missing"] = sorted(missing)
+            if not disabled:
+                checked["downloads"] = "partial" if missing or file_notices else "complete"
+            save_cache(root, cached)
         else:
-            cached["board"] = time.time()
-        write_record(root / ".ctf" / "ctfd-cache.json", cached)
+            board_checked(root, cached, time.time())
         return result, warnings
 
 
 def command(root, args):
+    if args.changes or args.ack is not None:
+        if args.selector or args.apply or args.map or args.resolve or args.no_files or args.token_file or args.storage_origin:
+            raise WorkspaceError("invalid_arguments", "Run sync --changes or sync --ack TOKEN on its own.")
+        if args.changes:
+            return board_history.unread(root, events.load_event(root)), []
+        with writer_lock(root / ".ctf"):
+            return board_history.acknowledge(root, events.load_event(root), args.ack), []
     if args.status:
-        return status(root, events.load_event(root)), []
+        return status(root, events.load_event(root), details=True), []
     if args.disconnect:
         return disconnect(root, args.apply)
     if args.connect:
@@ -534,6 +651,7 @@ def watch(root, interval, emit):
         emit({"status": "watching", "interval": interval}, [])
         failures = 0
         last_notice = None
+        waiting = False
         try:
             while True:
                 delay = interval
@@ -541,7 +659,11 @@ def watch(root, interval, emit):
                     data, notices = refresh(root, apply=True)
                     if data["conflicts"]:
                         notices.append(warning("platform_conflict", "Review unresolved CTFd changes with sync."))
-                    if any(data[key] for key in ("changes", "returned", "unavailable")) or notices != (last_notice or []):
+                    if waiting:
+                        emit({"status": "recovered"}, [])
+                        last_notice = None
+                        waiting = False
+                    if any(data[key] for key in ("changes", "returned", "unavailable", "board_changes")) or notices != (last_notice or []):
                         emit({key: value for key, value in data.items() if key != "visible"}, notices)
                     last_notice = notices
                     failures = 0
@@ -551,6 +673,7 @@ def watch(root, interval, emit):
                     if notice != last_notice:
                         emit({"status": "waiting"}, notice)
                     last_notice = notice
+                    waiting = True
                 except WorkspaceError as exc:
                     if exc.code in ("event_finished", "event_closed", "platform_disconnected"):
                         return {"status": "stopped", "reason": exc.code}, []
@@ -560,6 +683,7 @@ def watch(root, interval, emit):
                     if notice != last_notice:
                         emit({"status": "waiting"}, notice)
                     last_notice = notice
+                    waiting = True
                     if exc.code in ("platform_unavailable", "platform_response"):
                         failures = min(5, failures + 1)
                         delay = max(interval, min(900, interval * 2**failures + random.uniform(0, 5)))

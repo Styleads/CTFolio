@@ -56,3 +56,5 @@ Practice uses separate challenge records in `.ctf/practice/` and never enters ev
 The transfer schema is independent of package releases. Older helpers cannot manage schema 3. Keep a matching backup before rolling back. Run doctor in each affected workspace to preview lazy upgrades. An unrecognized version needs a compatible helper. Never change version fields by hand.
 
 See [optional platform integration](decisions/0006-optional-platform-integration.md) and [linked event storage](decisions/0007-linked-event-storage.md) for CTFd authorization, synchronization and rollback.
+
+Linked workspaces keep the versioned board snapshot and change history in the event marker. Acknowledgments live in the player's XDG state and follow the workspace across clients. The disposable CTFd cache keeps freshness, request outcomes and download diagnostics. See the [board history decision](decisions/0008-board-change-history.md).

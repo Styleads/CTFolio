@@ -124,12 +124,12 @@ Prefix commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` in Co
 | `ctf-update` | Paste announcement, hint, or file note | Preview and apply organizer changes, attachment versions, and confirmed hint costs. |
 | `ctf-status` | — | Summarize time left, outcomes, pending confirmations, blockers, and official vs. local score. |
 | `ctf-finish` | `--draft`, `--redacted`, `--include-answers` | Audit tasks, record the live cutoff, and build `walkthrough.md` or a count-only summary. |
-| `ctf-sync` | Preview or refresh CTFd | Link a board and synchronize organizer material. |
+| `ctf-sync` | Preview or refresh CTFd | Link a board, synchronize organizer material and review unread changes. |
 | `ctf-watch` | Optional interval | Start a foreground board watch from a terminal. |
 | `ctf-learn` | Review proposals or search saved lessons | Approve, edit, merge, or reject reusable lessons after finishing; search approved lessons. |
 | `ctf-export` | `PATH` (`--event`, `--include-flags`, `--include-files`, `--include-text`) | Preview or export a portable profile or selected event transfer bundle. |
 | `ctf-import` | `PATH` (`--into DIR`, `--trust-lessons`) | Validate, preview, and restore a profile or event bundle safely. |
-| `ctf-doctor` | `--event PATH` (optional) | Read-only check for adapter, inventory, lock, and event record problems. |
+| `ctf-doctor` | `--event PATH` (optional) | Read-only check for adapter, inventory, event and platform synchronization problems. |
 
 For every chat command, `ctf-agent` subcommand, flag, and JSON stdin schema, see the [command reference](docs/commands.md). Use `ctf-agent --help` in the terminal for live usage text. Add `--json` for machine-readable output.
 

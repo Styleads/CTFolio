@@ -84,6 +84,8 @@ def arguments():
         if command == "sync":
             mode = child.add_mutually_exclusive_group()
             mode.add_argument("--status", action="store_true")
+            mode.add_argument("--changes", action="store_true")
+            mode.add_argument("--ack", metavar="TOKEN")
             mode.add_argument("--connect", metavar="URL")
             mode.add_argument("--disconnect", action="store_true")
             mode.add_argument("--full", action="store_true")
@@ -297,7 +299,19 @@ def emit_watch(args, data, warnings):
         print(json.dumps({"ok": True, "schema_version": ENVELOPE_SCHEMA, "data": data,
                           "warnings": warnings, "error": None}, ensure_ascii=True), flush=True)
     else:
-        print_plain(data)
+        headings = {"watching": "Watching the board", "waiting": "Waiting to refresh the board",
+                    "recovered": "Board refresh recovered"}
+        if data.get("status") in headings:
+            interval = f" every {data['interval']} seconds" if "interval" in data else ""
+            print(headings[data["status"]] + interval + ".")
+        for item in data.get("board_changes", ()):
+            title = json.dumps(item["title"], ensure_ascii=True)
+            if item["kind"] == "renamed":
+                title = f'{json.dumps(item["previous_title"], ensure_ascii=True)} → {title}'
+            points = f"{item['points']} pts"
+            if item["kind"] == "points":
+                points = f"{item['previous_points']} → {points}"
+            print(f'{item["kind"].upper():12} {item["id"]}  {title}  {points}')
         for item in warnings:
             print(item["message"], file=sys.stderr)
         sys.stdout.flush()
