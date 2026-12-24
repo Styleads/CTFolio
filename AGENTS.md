@@ -50,15 +50,30 @@ CTFolio (`ctfolio`) is a personal, local-first CTF workspace manager. A player s
 
 ## Git and releases
 
+- Make focused, tested commits as work progresses. Group related changes into releases when a complete player workflow passes its acceptance checks and offers a clear reason to upgrade.
+- Keep user-visible changes under `Unreleased` in `CHANGELOG.md` until release preparation. A commit or push alone never triggers a version bump, tag or publication.
+- Batch small fixes, documentation changes and minor enhancements. A single urgent fix, regression repair or independently significant feature can justify a standalone release. Avoid commit quotas and fixed release intervals.
 - During solo development before v1.0, use direct pushes to `main` for focused, tested changes. Run the tests and any applicable packaging checks before pushing. Keep `main` functional and installable.
 - Use short-lived branches for risky experiments, storage migrations and major architectural changes. Revisit the pull request workflow at v1.0 or when other contributors join, whichever comes first.
 - Review staged paths and content. Exclude real event data, flags, authentication material, local plans and generated artifacts. Preserve unrelated user changes.
-- Update affected user docs and add a concise entry under `Unreleased` in `CHANGELOG.md` for user-visible changes. Document compatibility changes and recovery steps.
+- Update affected user docs alongside user-visible changes. Document compatibility changes and recovery steps.
 - Before publishing a release or changing repository visibility, review Git history, branches, tags, issues, pull requests,
 workflow logs and artifacts for sensitive information.
 - Use `0.x` during initial development. Document breaking changes and migration steps. Treat stable commands, helper JSON and portable data formats as public contracts when choosing a release version.
 - For release work, follow `docs/releasing.md` when available. Match the package version and tag, test a fresh install and upgrade, and inspect both distribution archives. Rehearsals stay local.
 - Leave license choice, remote pushes, tags, publication and repository visibility changes to the maintainer unless explicitly authorized. Never move a published tag or silently replace published artifacts.
+
+## Proposed release milestones
+
+Treat these targets as provisional. Update this outline when the planned scope changes.
+
+- **v0.2.1** — Make competition changes easy to catch up on across clients. Improve watch output, triage, diagnostics and CI.
+- **v0.2.2** — Support selective synchronization, attachment recovery and offline preparation.
+- **v0.2.3** — Pilot rCTF alongside CTFd and prepare structured imports.
+- **v0.2.4** — Verify Debian and Fedora setup and optional tool installation alongside Arch Linux.
+- **v0.3.0** — Ship team workspaces and private GitHub Issues synchronization together after a two-player handoff and recovery rehearsal.
+- **v0.4.0 through v0.6.0** — Introduce assistant inventory, supervised administrative coordination and team retrospectives in successive milestones.
+- **v0.9.0 and v1.0.0** — Validate the feature-complete candidate, then stabilize commands, formats, upgrades and recovery.
 
 ## Distribution boundaries
 
