@@ -15,10 +15,13 @@ CTFolio (`ctfolio`) is a personal, local-first CTF workspace manager. A player s
 - Keep edits local to the task. Follow nearby conventions, remove dead code introduced by your changes and report unrelated problems separately.
 - Reproduce defects with a failing test when practical. For a feature, define an observable success case and a failure case. Verify the behavior before claiming completion.
 
-## Continuity across development sessions
+## Development memory and handoffs
 
-- At the end of a milestone, update the maintainer's local `PROGRESS.md` when present. Record completed work, exact checks, open issues and the next useful step. Verify old notes against the current code.
-- If repeated mistakes or unresolved questions need more space, use optional private notes in `.dev-memory/`. Link them from a short index and load only relevant entries. Keep them outside Git, packages and CI. Never mix development notes with player memory.
+- Start with the latest handoff and relevant milestone. Keep local `project.md` as a short product index and roadmap. Use `PROGRESS.md` for current work, exact checks, open issues and the next useful step.
+- Before significant design changes or recurring investigations, search the optional `ctfolio-memory` MCP server in `ctfolio-dev`. Without MCP, use `.dev-memory/INDEX.md` when present. Read only relevant notes and verify claims against source, tests, documentation and Git history.
+- Update an existing note when a non-obvious failure, compatibility issue or repeated mistake yields a reusable lesson. Link new notes from the index. Skip routine transcripts and intermediate attempts.
+- At milestone completion, archive the summary, update its status and refresh the roadmap and handoff. For releases, record version, commit, date, changes, compatibility, checks, limitations and remaining work in private history.
+- Keep private development notes and local client settings out of Git, distributions and CI. Never store credentials, personal client settings, competition answers or private event data in notes. Keep player memory separate.
 - Put durable architectural decisions in `docs/decisions/NNNN-short-title.md`. Briefly record status, context, alternatives, decision and consequences. Link superseding records. Reserve these for consequential choices such as changing the storage format or client contract.
 - Keep development skills optional. Do not bundle third-party coding guidelines with player commands or require a memory server, graph database or personal setup to contribute.
 
