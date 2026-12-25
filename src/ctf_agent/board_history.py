@@ -13,13 +13,26 @@ def validate(tracking):
         if not ctfd.ID.fullmatch(key) or type(row["visible"]) is not bool:
             raise ValueError
         fields = {name: row[name] for name in ("title", "points") if name in row}
-        if row["visible"] and len(fields) != 2:
+        if (fields or row["visible"]) and len(fields) != 2:
             raise ValueError
         if fields:
             challenge_patch(fields)
 
 
-def observe(original, event, board, changes, *, baseline=False):
+def validate_changes(rows, ids):
+    if not isinstance(rows, list):
+        raise ValueError
+    for row in rows:
+        if (row["kind"] not in ("new", "unlocked", "returned", "unavailable", "renamed", "points")
+                or not ctfd.ID.fullmatch(row["platform_id"])
+                or (row["id"] != row["platform_id"] and row["id"] not in ids)):
+            raise ValueError
+        challenge_patch({"title": row["title"], "points": row["points"]})
+        if row["previous_title"] is not None:
+            challenge_patch({"title": row["previous_title"], "points": row["previous_points"]})
+
+
+def observe(original, event, board, changes, *, baseline=False, partial=False):
     platform = original.get("platform", {})
     absent = set(platform.get("unavailable", ()))
     previous = original.get("board_tracking", {}).get("snapshot")
@@ -33,7 +46,8 @@ def observe(original, event, board, changes, *, baseline=False):
                        for row in changes if row["kind"] == "add_challenge"})
     transitions = []
     # An empty board after discovery has ambiguous visibility on CTFd.
-    for key in sorted(board.keys() | previous.keys(), key=lambda key: int(key[5:])) if board else ():
+    keys = board.keys() if partial or not board else board.keys() | previous.keys()
+    for key in sorted(keys, key=lambda key: int(key[5:])):
         old = previous.get(key, {})
         row = board.get(key)
         new = ({"title": row["title"], "points": row["points"], "visible": True} if row is not None

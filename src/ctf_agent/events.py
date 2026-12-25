@@ -61,6 +61,9 @@ def load_event(root):
                     or type(response["stale_challenges"]) is not list
                 ):
                     raise ValueError
+                if "board_changes" in response:
+                    from .board_history import validate_changes
+                    validate_changes(response["board_changes"], ids)
                 if "attachment" in response:
                     info = response["attachment"]
                     name = attachment_name(info["name"])

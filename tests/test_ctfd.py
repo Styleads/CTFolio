@@ -481,3 +481,32 @@ def test_board_history_survives_interruption_and_stays_private(linked, monkeypat
     board_history.acknowledge(root, current, unread["ack_token"])
     monkeypatch.setenv("XDG_STATE_HOME", str(other_profile))
     assert board_history.unread(root, current) == unread
+
+
+def test_future_cache_preserved_on_refresh(linked):
+    root, source, fake = linked
+    sync.init(root, source, args())
+    path = root / ".ctf" / "ctfd-cache.json"
+    future = b'{"schema_version": 3}'
+    path.write_bytes(future)
+    fake.tasks["ctfd:42"] = task()
+    with pytest.raises(WorkspaceError) as error:
+        sync.refresh(root, apply=True)
+    assert error.value.code == "unsupported_schema"
+    assert path.read_bytes() == future
+    assert events.load_event(root)["revision"] == 1
+
+
+def test_resolution_tracks_only_selected_observation(linked):
+    from ctf_agent import board_history
+
+    root, source, fake = linked
+    fake.tasks.update({"ctfd:42": task(), "ctfd:43": task("Other")})
+    sync.init(root, source, args())
+    fake.tasks["ctfd:42"] = task("Revised", 50)
+    sync.refresh(root, selector="FORENSICS-001", apply=True, resolution="use-remote")
+    fake.tasks["ctfd:42"] = task()
+    sync.refresh(root, apply=True)
+    rows = board_history.unread(root, events.load_event(root))["changes"]
+    assert [row["kind"] for row in rows] == ["renamed", "points", "renamed", "points"]
+    assert [row["points"] for row in rows] == [50, 50, 100, 100]

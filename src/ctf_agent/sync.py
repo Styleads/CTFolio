@@ -179,6 +179,7 @@ def init(root, raw, args):
         updates.apply_changes(event, {"changes": changes[start:start + 50], "supersedes": None})
     ctfd.validate_platform(event["platform"], state)
     board_history.observe({}, event, board, changes, baseline=True)
+    cache(root, event)  # Reject newer cache formats before committing the link.
     config_for(root, event, options)
     try:
         result = events.initialize(root, state, platform=event["platform"], event_id=event["event_id"],
@@ -206,7 +207,10 @@ def cache(root, event):
             checks = value.get("checks", {})
             if isinstance(checks, dict) and all(valid_check(item) for item in checks.values()):
                 return {**value, "schema_version": 2, "checks": checks}
-    except (OSError, WorkspaceError):
+    except WorkspaceError as exc:
+        if exc.code == "unsupported_schema":
+            raise
+    except OSError:
         pass
     return default
 
@@ -392,9 +396,10 @@ def connect_board(root, args):
         transitions = board_history.observe(latest, preview, board, changes, baseline="platform" not in latest)
         if "board_tracking" in preview:
             event["board_tracking"] = preview["board_tracking"]
+        saved = cache(root, event)
         differences = save(root, latest, event, changes, args.apply, options=options, transitions=transitions)
     if args.apply:
-        board_checked(root, cache(root, event), time.time())
+        board_checked(root, saved, time.time())
     return {"changes": [item["scope"] for item in differences], "conflicts": conflicts, "applied": args.apply}, warnings
 
 
@@ -498,7 +503,10 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                 warnings = [warning("platform_detail", notice) for notice in notices]
                 local = events.find_challenge(event, selected["id"])
                 plan_fields(event, local, fields, changes, conflicts, resolution)
-                event["opened_details"] = sorted(set(event.get("opened_details", ())) | {key})
+                if resolution:
+                    transitions = board_history.observe(latest, event, {key: values}, changes, partial=True)
+                if not {"statement", "attachments"}.intersection(event["platform"]["observed"][key]):
+                    event["opened_details"] = sorted(set(event.get("opened_details", ())) | {key})
             else:
                 changes, conflicts, warnings, unavailable, returned = plan_board(event, board)
                 added = [change["challenge"]["id"] for change in changes if change["kind"] == "add_challenge"]
@@ -507,8 +515,9 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
             differences = save(root, latest, event, changes, apply, transitions=transitions)
         result = {"changes": [item["scope"] for item in differences], "added": added, "conflicts": conflicts, "unavailable": unavailable,
                   "returned": returned, "locked": locked, "applied": apply, "revision": event["revision"]}
-        if not selected:
+        if not selected or transitions:
             result["board_changes"] = transitions
+        if not selected:
             result["visible"] = sorted(key for key, value in board.items() if value is not None)
             result["point_changes"] = [item for item in differences if item["scope"].endswith("/points")]
         if not apply:
