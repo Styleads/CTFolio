@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-25
+
 - Review and explicitly acknowledge unread CTFd changes across clients. Foreground watch shows challenge IDs, titles, availability and point changes.
 - Select unopened challenges in triage and diagnose freshness, authorization and incomplete downloads offline with doctor.
+
+Use `ctf-agent sync --changes` to review every recorded transition and `ctf-agent sync --ack TOKEN` to acknowledge the displayed history. Status and triage show a preview. Later changes stay unread.
+
+Existing linked events use their saved board as a baseline. Event schema 3, transfer formats and the JSON envelope remain compatible. The helper adds board history and diagnostic fields and reads the previous freshness cache. Back up the workspace before upgrading. Preview `ctf-agent repair`, apply with `ctf-agent repair --apply` and reload your client. For rollback, restore the matching workspace backup and reinstall the previous wheel.
 
 ## 0.2.0 - 2026-12-23
 

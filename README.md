@@ -10,10 +10,10 @@ CTFolio is a local-first workspace manager for capture the flag competitions. Sa
 
 ### 1. Install the helper
 
-Download [the 0.2.0 wheel](https://github.com/Styleads/CTFolio/releases/download/v0.2.0/ctfolio-0.2.0-py3-none-any.whl) from [GitHub Releases](https://github.com/Styleads/CTFolio/releases). In the download directory, install it with [pipx](https://pipx.pypa.io/).
+Download [the 0.2.1 wheel](https://github.com/Styleads/CTFolio/releases/download/v0.2.1/ctfolio-0.2.1-py3-none-any.whl) from [GitHub Releases](https://github.com/Styleads/CTFolio/releases). In the download directory, install it with [pipx](https://pipx.pypa.io/).
 
 ```sh
-pipx install ./ctfolio-0.2.0-py3-none-any.whl
+pipx install ./ctfolio-0.2.1-py3-none-any.whl
 pipx ensurepath
 ```
 
@@ -26,7 +26,7 @@ Use a dedicated Python environment and link its launcher into your user bin dire
 
 ```sh
 python3 -m venv "$HOME/.local/share/ctfolio-venv"
-"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --no-index ./ctfolio-0.2.0-py3-none-any.whl
+"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --no-index ./ctfolio-0.2.1-py3-none-any.whl
 mkdir -p "$HOME/.local/bin"
 ln -s "$HOME/.local/share/ctfolio-venv/bin/ctf-agent" "$HOME/.local/bin/ctf-agent"
 export PATH="$HOME/.local/bin:$PATH"
@@ -174,7 +174,7 @@ Stop writes and back up the complete event, including hidden files, and the XDG 
 
 Before linking an event to CTFd, save a full workspace backup. Linking upgrades the event marker to schema 3. Restoring a pre-link backup lets you return to v0.1.1. [Compatibility and rollback](docs/ctfd.md#files-and-compatibility)
 
-With pipx, run `pipx install --force ./ctfolio-0.2.0-py3-none-any.whl` using the downloaded filename, or `pipx install --force .` from an updated checkout. With the virtual environment above, run `"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --upgrade ./ctfolio-0.2.0-py3-none-any.whl`.
+With pipx, run `pipx install --force ./ctfolio-0.2.1-py3-none-any.whl` using the downloaded filename, or `pipx install --force .` from an updated checkout. With the virtual environment above, run `"$HOME/.local/share/ctfolio-venv/bin/python" -m pip install --upgrade ./ctfolio-0.2.1-py3-none-any.whl`.
 
 Preview `ctf-agent repair`, then run `ctf-agent repair --apply` and reload the client. Check `ctf-agent doctor` in each event before resuming.
 
@@ -183,7 +183,7 @@ To remove integrations, preview `ctf-agent uninstall` and run `ctf-agent uninsta
 ## Platform support and limitations
 
 - Linux is the supported platform. CI runs on Ubuntu with Python 3.11 and 3.14. Native Windows lacks the required Unix file locks. macOS is untested.
-- Tests check generated files for all four clients. The v0.2.0 upgrade rehearsal verified all 17 command definitions across the generated adapters. Live discovery of the new commands still needs verification.
+- Tests check generated files for all four clients. Codex and OpenCode discovered all 17 commands in isolated profiles. Live discovery in Claude Code and Antigravity remains unverified.
 - On Linux systems without pacman, install optional tools with your usual package manager and refresh the [tool inventory](docs/commands.md#inventory-and-package-choices) with `ctf-agent setup --refresh --apply`.
 - Reminders measure inactivity when context is read. Custom scoring can leave the local estimate incomplete. Only player-supplied observations count as official scores.
 
