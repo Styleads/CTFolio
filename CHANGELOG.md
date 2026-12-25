@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.2.2 - 2026-12-25
+
+- Extend `ctf-sync` with selective multi-ID, `--category`, and `--incomplete` synchronization, zero-open local previews (showing tasks to open, known file counts, unknown sizes, and verification disclosures), and per-task batch summaries with resumable retry for incomplete items.
+- Reuse verified local attachment bytes with HTTP validators (`ETag` / `Last-Modified`), treat signed URLs as ephemeral, disclose when verification requires a download, preserve earlier versions on same-name replacements, and enforce transfer budgets across failed or truncated streams.
+
+Use `ctf-agent sync ID1 ID2`, `ctf-agent sync --category CATEGORY`, or `ctf-agent sync --incomplete` to preview without opening challenges on CTFd. Add `--apply` to fetch details and files or retry incomplete items. Unscoped `--incomplete` targets only failed, partial, or unreached items.
+
+Event schema 3, challenge schema 2/3, transfer format 1, JSON envelope 1, and cache schema 2 remain compatible. Optional HTTP validators and `pending_batch` metadata live in the disposable `ctfd-cache.json` cache. Back up the workspace before upgrading. Preview `ctf-agent repair`, apply with `ctf-agent repair --apply`, and reload your client. For rollback, restore the matching workspace backup and reinstall the previous wheel.
+
 ## 0.2.1 - 2026-12-25
 
 - Review and explicitly acknowledge unread CTFd changes across clients. Foreground watch shows challenge IDs, titles, availability and point changes.
