@@ -89,7 +89,9 @@ def arguments():
             mode.add_argument("--connect", metavar="URL")
             mode.add_argument("--disconnect", action="store_true")
             mode.add_argument("--full", action="store_true")
-            child.add_argument("selector", nargs="?")
+            child.add_argument("selectors", nargs="*", metavar="SELECTOR")
+            child.add_argument("--category", action="append", default=[], metavar="CATEGORY")
+            child.add_argument("--incomplete", action="store_true")
             child.add_argument("--apply", action="store_true")
             child.add_argument("--map", action="append", default=[])
             child.add_argument("--resolve", choices=("keep-local", "use-remote"))
@@ -197,9 +199,10 @@ def run(args):
         return {"lessons": learning.search(args.search)}, []
     root = discover_event(explicit)
     if args.command == "sync":
-        if (args.selector and (args.status or args.connect or args.disconnect or args.full)
+        if ((args.selectors or args.category or args.incomplete)
+                and (args.status or args.connect or args.disconnect or args.full)
                 or not args.connect and (args.token_file or args.storage_origin or args.map)
-                or args.resolve and not args.selector):
+                or args.resolve and (len(args.selectors) != 1 or args.category or args.incomplete or args.full)):
             raise WorkspaceError("invalid_arguments", "Choose a single sync operation and its applicable options.")
         return sync.command(root, args)
     if args.command == "watch":

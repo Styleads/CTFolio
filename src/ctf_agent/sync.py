@@ -1,5 +1,6 @@
 """Optional CTFd event linking, reconciliation, and foreground monitoring."""
 
+import hashlib
 import os
 import random
 import re
@@ -9,11 +10,12 @@ from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import attachments, board_history, ctfd, events, updates
 from .finish_state import require_live
-from .models import challenge_spec, proposal, rule_status, utc_now
+from .models import attachment_name, challenge_spec, proposal, rule_status, utc_now
 from .paths import profile_roots
 from .storage import (
     WorkspaceError, atomic_write, ensure_directory, read_bytes, read_record, regular_fd,
@@ -195,9 +197,71 @@ def init(root, raw, args):
     return result, warnings
 
 
+def valid_validator(value):
+    if not isinstance(value, dict):
+        return False
+    origin_value = value.get("origin")
+    path_value = value.get("path")
+    sha = value.get("sha256")
+    size = value.get("size")
+    etag = value.get("etag")
+    last_modified = value.get("last_modified")
+    try:
+        if (not isinstance(origin_value, str) or ctfd.base_url(origin_value) != origin_value
+                or urlsplit(origin_value).path != ""):
+            return False
+    except WorkspaceError:
+        return False
+    if (not isinstance(path_value, str) or not path_value.startswith("/")
+            or "?" in path_value or "#" in path_value or any(ord(char) < 32 for char in path_value)):
+        return False
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+        return False
+    if type(size) is not int or size < 0:
+        return False
+    if etag is not None and ctfd.clean_header(etag, 256) != etag:
+        return False
+    if last_modified is not None and ctfd.clean_header(last_modified, 128) != last_modified:
+        return False
+    return etag is not None or last_modified is not None
+
+
+def clean_validators(raw):
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key, entries in raw.items():
+        if not isinstance(key, str) or not ctfd.ID.fullmatch(key) or not isinstance(entries, dict):
+            continue
+        valid_entries = {}
+        for name, item in entries.items():
+            try:
+                checked_name = attachment_name(name)
+            except WorkspaceError:
+                continue
+            if checked_name == name and valid_validator(item):
+                valid_entries[name] = {
+                    "origin": item["origin"], "path": item["path"], "sha256": item["sha256"],
+                    "size": item["size"], "etag": item.get("etag"), "last_modified": item.get("last_modified"),
+                }
+        if valid_entries:
+            result[key] = valid_entries
+    return result
+
+
+def clean_pending_batch(raw):
+    if not isinstance(raw, list):
+        return []
+    seen = []
+    for key in raw:
+        if isinstance(key, str) and ctfd.ID.fullmatch(key) and key not in seen:
+            seen.append(key)
+    return seen
+
+
 def cache(root, event):
     default = {"schema_version": 2, "connection": event["platform"]["id"], "board": 0,
-               "details": {}, "retry": 0, "checks": {}}
+               "details": {}, "retry": 0, "checks": {}, "validators": {}, "pending_batch": []}
     try:
         value = read_record(root / ".ctf" / "ctfd-cache.json", (1, 2))
         if (value.get("connection") == default["connection"]
@@ -206,13 +270,103 @@ def cache(root, event):
                 and all(type(stamp) in (int, float) for stamp in value["details"].values())):
             checks = value.get("checks", {})
             if isinstance(checks, dict) and all(valid_check(item) for item in checks.values()):
-                return {**value, "schema_version": 2, "checks": checks}
+                return {**value, "schema_version": 2, "checks": checks,
+                        "validators": clean_validators(value.get("validators")),
+                        "pending_batch": clean_pending_batch(value.get("pending_batch"))}
     except WorkspaceError as exc:
         if exc.code == "unsupported_schema":
             raise
     except OSError:
         pass
     return default
+
+
+def is_opened(event, key):
+    observed = event.get("platform", {}).get("observed", {}).get(key)
+    return key in event.get("opened_details", ()) or (
+        observed is not None and bool(observed.keys() & {"statement", "attachments"}))
+
+
+def latest_attachment_version(event, challenge_id, name):
+    versions = event.get("attachments", {}).get(challenge_id, {}).get(name, [])
+    return versions[-1] if versions else None
+
+
+def verify_local_attachment(root, event, challenge_id, name):
+    latest = latest_attachment_version(event, challenge_id, name)
+    if latest is None:
+        return None
+    sha256 = latest["sha256"]
+    path = root / ".ctf" / "attachments" / sha256
+    try:
+        content = read_bytes(path)
+    except FileNotFoundError:
+        return None
+    if len(content) != latest["size"] or hashlib.sha256(content).hexdigest() != sha256:
+        raise WorkspaceError("corrupt_attachment", "A stored attachment copy does not match its digest.")
+    return latest
+
+
+def fetch_attachment(client, reference, limit, validator):
+    if hasattr(client, "download"):
+        return client.download(reference, limit, validator=validator)
+    content = client.get(reference, limit, attachment=True)
+    return {"status": "downloaded", "content": content, "bytes_read": len(content), "validator": None}
+
+
+def local_original_present(root, info):
+    return (root / ".ctf" / "attachments" / info["sha256"]).is_file()
+
+
+def task_missing_files(root, event, cached, challenge, *, downloads_disabled):
+    key = challenge.get("platform_id")
+    check = cached["checks"].get(key, {})
+    missing = set(check.get("missing", ()))
+    if not downloads_disabled:
+        for name in challenge.get("attachments", ()):
+            info = latest_attachment_version(event, challenge["id"], name)
+            if info is None or not local_original_present(root, info):
+                missing.add(name)
+    else:
+        for name in challenge.get("attachments", ()):
+            info = latest_attachment_version(event, challenge["id"], name)
+            if info is not None and not local_original_present(root, info):
+                missing.add(name)
+    return sorted(missing)
+
+
+def incomplete_reason(root, event, cached, challenge, *, scoped, downloads_disabled):
+    key = challenge["platform_id"]
+    check = cached["checks"].get(key, {})
+    opened = is_opened(event, key)
+    if check.get("outcome") not in (None, "ok"):
+        return "failed_detail"
+    if not downloads_disabled:
+        if check.get("downloads") == "partial" or check.get("missing"):
+            return "incomplete_downloads"
+        if opened:
+            for name in challenge.get("attachments", ()):
+                info = latest_attachment_version(event, challenge["id"], name)
+                if info is None or not local_original_present(root, info):
+                    return "missing_files"
+    if scoped and not opened:
+        return "unopened"
+    if not scoped and key in cached["pending_batch"]:
+        return "pending_batch" if not opened else "incomplete_downloads"
+    return None
+
+
+def update_pending_batch(root, event, *, complete=(), pending=()):
+    with writer_lock(root / ".ctf", name="ctfd-refresh.lock"):
+        saved = cache(root, event)
+        items = [key for key in saved["pending_batch"] if key not in complete]
+        for key in pending:
+            if key not in items:
+                items.append(key)
+        if items != saved["pending_batch"]:
+            saved["pending_batch"] = items
+            save_cache(root, saved)
+        return items
 
 
 RECOVERY = {
@@ -285,6 +439,7 @@ def status(root, event, *, details=False):
               "authorization_issue": authorization_issue, "recovery": RECOVERY.get(authorization_issue),
               "unread_count": len(unread), "unread_preview": unread[:5]}
     if details:
+        downloads_disabled = bool(configuration["no_files"]) if configuration else False
         result["downloads_disabled"] = configuration.get("no_files") if configuration else None
         result["details"] = {
             row["id"]: check_status(saved["details"].get(key), saved["checks"].get(key, {}),
@@ -292,6 +447,19 @@ def status(root, event, *, details=False):
             for row in events.current(event)["challenges"]
             if (key := row.get("platform_id")) in platform["observed"]
         }
+        id_by_key = {row.get("platform_id"): row["id"] for row in events.current(event)["challenges"]
+                     if row.get("platform_id") in platform["observed"]}
+        incomplete_tasks = [
+            row["id"] for row in events.current(event)["challenges"]
+            if (key := row.get("platform_id")) in platform["observed"]
+            and key not in platform["unavailable"]
+            and incomplete_reason(root, event, saved, row, scoped=False,
+                                  downloads_disabled=downloads_disabled) is not None
+        ]
+        result["incomplete_tasks"] = incomplete_tasks
+        result["pending_batch"] = [id_by_key[key] for key in saved["pending_batch"] if key in id_by_key]
+        if incomplete_tasks and not authorization_issue:
+            result["retry_command"] = "ctf-agent sync --incomplete --apply"
     return result
 
 
@@ -413,7 +581,7 @@ def disconnect(root, apply):
 
 
 def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False, resolution=None,
-            budget=None):
+            budget=None, board_out=None):
     if budget is None:
         budget = [FILE_BUDGET]
     original = events.load_event(root)
@@ -429,6 +597,8 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
     require_live(root, original)
     permission(events.current(original))
     configuration = config_for(root, original)
+    if selector is not None and not apply:
+        return preview_selection(root, selectors=[selector], no_files=no_files)
     cached = cache(root, original)
     now = time.time()
     if cached["retry"] > now:
@@ -520,10 +690,13 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
         if not selected:
             result["visible"] = sorted(key for key, value in board.items() if value is not None)
             result["point_changes"] = [item for item in differences if item["scope"].endswith("/points")]
+            if not apply and board_out is not None:
+                board_out.update(board)
         if not apply:
             return result, warnings
         if selected:
             result["downloads"] = []
+            bytes_transferred = 0
             disabled = no_files or configuration["no_files"]
             file_notices = any(notice != ctfd.UNSUPPORTED_STATEMENT for notice in notices)
             missing = set(references) | set(fields.get("attachments", ()))
@@ -533,29 +706,80 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
             cached["checks"][key] = checked
             save_cache(root, cached)
             if not disabled:
+                task_validators = cached["validators"].setdefault(key, {})
                 for name, reference in references.items():
                     if reference is None:
                         continue
                     try:
-                        guard(events.load_event(root))
-                        if not budget[0]:
+                        current_event = events.load_event(root)
+                        guard(current_event)
+                        verified = verify_local_attachment(root, current_event, selected["id"], name)
+                        had_local = verified is not None
+                        cached_validator = task_validators.get(name)
+                        use_validator = (
+                            cached_validator if (verified is not None and valid_validator(cached_validator)
+                                                 and cached_validator["sha256"] == verified["sha256"])
+                            else None
+                        )
+                        if budget[0] <= 0 and use_validator is None:
                             raise WorkspaceError("platform_size", "The automatic file transfer budget was reached.")
-                        limit = min(attachments.MAX_BYTES, budget[0])
+                        limit = min(attachments.MAX_BYTES, max(0, budget[0]))
                         try:
-                            content = client.get(reference, limit, attachment=True)
+                            dl = fetch_attachment(client, reference, limit, use_validator)
+                        except ctfd.DownloadError as exc:
+                            budget[0] = max(0, budget[0] - exc.bytes_read)
+                            bytes_transferred += exc.bytes_read
+                            raise
                         except WorkspaceError as exc:
                             if exc.code in ("platform_size", "platform_unavailable"):
-                                budget[0] -= limit
+                                budget[0] = max(0, budget[0] - limit)
                             raise
-                        budget[0] -= len(content)
+                        budget[0] = max(0, budget[0] - dl["bytes_read"])
+                        bytes_transferred += dl["bytes_read"]
+                        if dl["status"] == "not_modified" and verified is not None:
+                            new_meta = dl.get("validator")
+                            if new_meta and (new_meta.get("etag") or new_meta.get("last_modified")):
+                                updated_meta = {**new_meta, "sha256": verified["sha256"], "size": verified["size"]}
+                                if valid_validator(updated_meta):
+                                    task_validators[name] = updated_meta
+                            missing.discard(name)
+                            result["downloads"].append({
+                                **verified, "changed": False, "reused": True,
+                                "verification": "validated_not_modified",
+                                "path": ".ctf/attachments/" + verified["sha256"],
+                            })
+                            continue
+                        content = dl["content"]
                         latest = events.load_event(root)
                         registered = attachments.register(root, selected["id"], {
                             "request_id": str(uuid4()), "expected_revision": latest["revision"], "name": name,
                         }, apply=True, downloaded=content, guard=guard)
+                        att = registered["attachment"]
+                        new_meta = dl.get("validator")
+                        if new_meta and (new_meta.get("etag") or new_meta.get("last_modified")):
+                            updated_meta = {**new_meta, "sha256": att["sha256"], "size": att["size"]}
+                            if valid_validator(updated_meta):
+                                task_validators[name] = updated_meta
+                            else:
+                                task_validators.pop(name, None)
+                        else:
+                            task_validators.pop(name, None)
+                        if registered["applied"]:
+                            verification = "updated" if att["version"] > 1 else "downloaded"
+                        elif not had_local:
+                            verification = "recovered"
+                        else:
+                            verification = "downloaded_unchanged"
+                            warnings.append(warning(
+                                "verification_downloaded",
+                                f"{name} required a download to verify it is unchanged.",
+                            ))
                         missing.discard(name)
                         result["revision"] = registered["revision"]
-                        result["downloads"].append({**registered["attachment"], "changed": registered["applied"],
-                                                    "path": ".ctf/attachments/" + registered["attachment"]["sha256"]})
+                        result["downloads"].append({
+                            **att, "changed": registered["applied"], "reused": not registered["applied"],
+                            "verification": verification, "path": ".ctf/attachments/" + att["sha256"],
+                        })
                     except ctfd.RateLimited as exc:
                         cached["retry"] = time.time() + exc.retry_after
                         warnings.append(warning(exc.code, str(exc)))
@@ -565,18 +789,289 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                         if exc.code in ("platform_disconnected", "event_finished", "event_closed",
                                         "platform_access", "stale_revision"):
                             break
+                if not task_validators:
+                    cached["validators"].pop(key, None)
             checked["missing"] = sorted(missing)
             if not disabled:
                 checked["downloads"] = "partial" if missing or file_notices else "complete"
+            if not file_notices and (configuration["no_files"] or (not disabled and not missing)):
+                cached["pending_batch"] = [item for item in cached["pending_batch"] if item != key]
+            result["missing_files"] = sorted(missing)
+            result["bytes_transferred"] = bytes_transferred
             save_cache(root, cached)
         else:
             board_checked(root, cached, time.time())
         return result, warnings
 
 
+def select_targets(root, *, selectors=(), categories=(), incomplete=False, full=False, visible=None,
+                   no_files=False, event_override=None):
+    original = event_override if event_override is not None else events.load_event(root)
+    if not original.get("platform"):
+        raise WorkspaceError("platform_disconnected", "Link this workspace with sync --connect.")
+    require_live(root, original)
+    permission(events.current(original))
+    configuration = config_for(root, original)
+    cached = cache(root, original)
+    state = events.current(original)
+    challenges = state["challenges"]
+    by_id = {item["id"]: item for item in challenges}
+    downloads_disabled = bool(no_files or configuration["no_files"])
+    observed = original["platform"]["observed"]
+    unavailable = set(original["platform"]["unavailable"])
+
+    ordered_ids = []
+    seen = set()
+
+    def add_id(cid):
+        if cid not in seen:
+            seen.add(cid)
+            ordered_ids.append(cid)
+
+    scoped = bool(selectors or categories)
+    if full:
+        for item in challenges:
+            add_id(item["id"])
+    elif scoped:
+        for selector in selectors:
+            add_id(events.resolve_challenge(original, selector))
+        for raw_category in categories:
+            needle = raw_category.strip().casefold()
+            matches = [
+                item["id"] for item in challenges
+                if (item.get("category") or "").strip().casefold() == needle
+            ]
+            if not matches:
+                raise WorkspaceError("unknown_category", f"No challenge matches category {raw_category!r}.")
+            for cid in matches:
+                add_id(cid)
+    else:
+        for item in challenges:
+            key = item.get("platform_id")
+            if key in observed and key not in unavailable:
+                if incomplete_reason(root, original, cached, item, scoped=False,
+                                     downloads_disabled=downloads_disabled) is not None:
+                    add_id(item["id"])
+
+    selected = []
+    skipped = []
+    for cid in ordered_ids:
+        item = by_id[cid]
+        key = item.get("platform_id")
+        if key not in observed:
+            skipped.append({"id": cid, "platform_id": key, "reason": "unlinked"})
+            continue
+        if key in unavailable or (visible is not None and key not in visible):
+            skipped.append({"id": cid, "platform_id": key, "reason": "unavailable"})
+            continue
+        try:
+            permission(state, item)
+        except WorkspaceError:
+            skipped.append({"id": cid, "platform_id": key, "reason": "platform_access"})
+            continue
+        reason = incomplete_reason(root, original, cached, item, scoped=scoped or full,
+                                   downloads_disabled=downloads_disabled)
+        if incomplete and reason is None:
+            skipped.append({"id": cid, "platform_id": key, "reason": "complete"})
+            continue
+        selected.append((item, reason))
+    return original, configuration, cached, selected, skipped
+
+
+def preview_selection(root, *, selectors=(), categories=(), incomplete=False, full=False, no_files=False,
+                      visible=None, event_override=None):
+    event, configuration, cached, selected, skipped = select_targets(
+        root, selectors=selectors, categories=categories, incomplete=incomplete, full=full,
+        visible=visible, no_files=no_files, event_override=event_override,
+    )
+    downloads_disabled = bool(no_files or configuration["no_files"])
+    now = time.time()
+    tasks = []
+    will_open = 0
+    already_opened = 0
+    known_file_count = 0
+    tasks_with_unknown_file_count = 0
+    unknown_sizes = 0
+    files_requiring_download = []
+
+    for item, reason in selected:
+        key = item["platform_id"]
+        cid = item["id"]
+        opened = is_opened(event, key)
+        if opened:
+            already_opened += 1
+        else:
+            will_open += 1
+        expected = item.get("attachments")
+        if expected is not None:
+            expected_list = list(expected)
+            file_count = len(expected_list)
+            known_file_count += file_count
+        else:
+            expected_list = []
+            file_count = None
+            tasks_with_unknown_file_count += 1
+        registered_names = [name for name in expected_list if latest_attachment_version(event, cid, name) is not None]
+        missing = task_missing_files(root, event, cached, item, downloads_disabled=downloads_disabled)
+        task_unknown_sizes = None if file_count is None else len(missing)
+        if task_unknown_sizes is not None:
+            unknown_sizes += task_unknown_sizes
+        verification_download = False
+        if not downloads_disabled:
+            validators = cached["validators"].get(key, {})
+            for name in registered_names:
+                info = latest_attachment_version(event, cid, name)
+                validator = validators.get(name)
+                if info is not None and not (
+                    local_original_present(root, info) and valid_validator(validator)
+                    and validator["sha256"] == info["sha256"]
+                ):
+                    verification_download = True
+                    files_requiring_download.append(f"{cid}/{name}")
+        tasks.append({
+            "id": cid, "platform_id": key, "category": item.get("category"), "title": item["title"],
+            "will_open": not opened, "opened": opened, "known_file_count": file_count,
+            "registered_file_count": len(registered_names), "missing_files": missing,
+            "unknown_sizes": task_unknown_sizes, "verification_requires_download": verification_download,
+            "reason": reason,
+        })
+
+    warnings = []
+    tracking = (
+        f"Applying will open {will_open} challenge(s) on CTFd. "
+        "CTFd 3.8.9 may record each detail request as opened."
+    ) if will_open else "All selected challenges have already been opened locally."
+    if will_open:
+        warnings.append(warning("tracking_implications", tracking))
+    board_stamp = cached["board"]
+    if not board_stamp or not 0 <= now - board_stamp < BOARD_TTL:
+        warnings.append(warning("board_stale", "Local board snapshot is stale or unchecked. Run sync --apply to refresh it first."))
+    if files_requiring_download:
+        warnings.append(warning(
+            "verification_requires_download",
+            f"{len(files_requiring_download)} registered file(s) lack HTTP validators and may require a download to verify.",
+        ))
+
+    result = {
+        "applied": False, "mode": "full" if full else "selective",
+        "downloads_disabled": downloads_disabled, "tracking_implications": tracking,
+        "tasks": tasks, "skipped": skipped,
+        "summary": {
+            "selected": len(tasks), "will_open": will_open, "already_opened": already_opened,
+            "skipped": len(skipped), "known_file_count": known_file_count,
+            "tasks_with_unknown_file_count": tasks_with_unknown_file_count,
+            "unknown_sizes": unknown_sizes,
+            "files_requiring_download_to_verify": files_requiring_download,
+            "max_file_bytes": attachments.MAX_BYTES, "batch_budget_bytes": FILE_BUDGET,
+        },
+    }
+    return result, warnings
+
+
+def sync_batch(root, *, selectors=(), categories=(), incomplete=False, full=False, no_files=False, visible=None):
+    event, configuration, _, selected, skipped = select_targets(
+        root, selectors=selectors, categories=categories, incomplete=incomplete, full=full,
+        visible=visible, no_files=no_files,
+    )
+    budget = [FILE_BUDGET]
+    tasks = []
+    warnings = []
+    complete_keys = set()
+    pending_keys = []
+    revision = event["revision"]
+    halted = False
+    reused_files = downloaded_files = updated_files = missing_total = bytes_transferred = 0
+    fatal_codes = {"rate_limited", "event_finished", "event_closed", "platform_disconnected", "platform_access"}
+
+    for item, _ in selected:
+        cid = item["id"]
+        key = item["platform_id"]
+        if halted:
+            tasks.append({
+                "id": cid, "platform_id": key, "status": "pending", "opened": is_opened(event, key),
+                "changes": [], "conflicts": [], "downloads": [], "missing_files": [], "warnings": [], "error": None,
+            })
+            pending_keys.append(key)
+            continue
+        try:
+            detail, notices = refresh(root, selector=cid, apply=True, no_files=no_files, budget=budget)
+            warnings.extend(notices)
+            revision = detail["revision"]
+            downloads = detail.get("downloads", [])
+            missing_files = detail.get("missing_files", [])
+            bytes_transferred += detail.get("bytes_transferred", 0)
+            for dl in downloads:
+                if dl.get("reused") and dl.get("verification") == "validated_not_modified":
+                    reused_files += 1
+                elif dl.get("changed"):
+                    if dl.get("verification") == "updated":
+                        updated_files += 1
+                    else:
+                        downloaded_files += 1
+            downloads_off = bool(no_files or configuration["no_files"])
+            if not downloads_off:
+                missing_total += len(missing_files)
+            notice_codes = {notice["code"] for notice in notices}
+            task_fatal = notice_codes & fatal_codes
+            notice_issues = any(
+                notice["code"] != "verification_downloaded"
+                and (notice["code"] != "platform_detail" or notice["message"] != ctfd.UNSUPPORTED_STATEMENT)
+                for notice in notices
+            )
+            file_issues = (bool(missing_files) and not downloads_off) or notice_issues
+            if not downloads_off and file_issues:
+                task_status = "partial"
+                pending_keys.append(key)
+            else:
+                task_status = "ok"
+                if not notice_issues and (configuration["no_files"] or not missing_files):
+                    complete_keys.add(key)
+            tasks.append({
+                "id": cid, "platform_id": key, "status": task_status, "opened": True,
+                "changes": detail["changes"], "conflicts": detail["conflicts"],
+                "downloads": downloads, "missing_files": missing_files,
+                "warnings": notices, "error": None,
+            })
+            if task_fatal:
+                halted = True
+        except WorkspaceError as exc:
+            err = {"code": exc.code, "message": str(exc)}
+            warnings.append(warning(exc.code, str(exc)))
+            tasks.append({
+                "id": cid, "platform_id": key, "status": "failed", "opened": is_opened(event, key),
+                "changes": [], "conflicts": [], "downloads": [], "missing_files": [],
+                "warnings": [], "error": err,
+            })
+            pending_keys.append(key)
+            if exc.code in fatal_codes:
+                halted = True
+
+    latest = events.load_event(root)
+    update_pending_batch(root, latest, complete=complete_keys, pending=pending_keys)
+    counts = {name: sum(task["status"] == name for task in tasks) for name in ("ok", "partial", "failed", "pending")}
+    incomplete_ids = [task["id"] for task in tasks if task["status"] != "ok"]
+    result = {
+        "applied": True, "revision": revision, "tasks": tasks, "skipped": skipped,
+        "summary": {
+            "total": len(tasks), **counts, "skipped": len(skipped),
+            "reused_files": reused_files, "downloaded_files": downloaded_files,
+            "updated_files": updated_files, "missing_files": missing_total,
+            "bytes_transferred": bytes_transferred,
+        },
+        "incomplete": incomplete_ids,
+        "retry_command": "ctf-agent sync --incomplete --apply" if incomplete_ids else None,
+        "partial": bool(incomplete_ids),
+    }
+    return result, warnings
+
+
 def command(root, args):
+    selectors = list(getattr(args, "selectors", ()))
+    categories = list(getattr(args, "category", ()))
+    incomplete = bool(getattr(args, "incomplete", False))
     if args.changes or args.ack is not None:
-        if args.selector or args.apply or args.map or args.resolve or args.no_files or args.token_file or args.storage_origin:
+        if (selectors or categories or incomplete or args.apply or args.map or args.resolve
+                or args.no_files or args.token_file or args.storage_origin):
             raise WorkspaceError("invalid_arguments", "Run sync --changes or sync --ack TOKEN on its own.")
         if args.changes:
             return board_history.unread(root, events.load_event(root)), []
@@ -588,36 +1083,44 @@ def command(root, args):
         return disconnect(root, args.apply)
     if args.connect:
         return connect(root, args)
-    if args.resolve and (not args.apply or not args.selector):
-        raise WorkspaceError("invalid_arguments", "Resolve a conflict with a challenge ID and --apply.")
+    if args.resolve and (not args.apply or len(selectors) != 1 or categories or incomplete or args.full):
+        raise WorkspaceError("invalid_arguments", "Resolve a conflict with a single challenge ID and --apply.")
     if args.full:
-        result, warnings = refresh(root, apply=args.apply)
-        if not args.apply:
-            warnings.append(warning("preview_board_only", "Full preview checks the board. Applying it opens visible challenges."))
-            return result, warnings
-        event = events.load_event(root)
-        platform = event["platform"]
+        board_snapshot = {} if not args.apply else None
+        result, warnings = refresh(root, apply=args.apply, board_out=board_snapshot)
         visible = set(result["visible"])
-        budget = [FILE_BUDGET]
-        result["details"] = {}
-        for local in events.current(event)["challenges"]:
-            key = local.get("platform_id")
-            if key not in visible or key not in platform["observed"]:
-                continue
-            try:
-                detail, notices = refresh(root, selector=local["id"], apply=True, no_files=args.no_files, budget=budget)
-                result["details"][local["id"]] = detail
-                warnings.extend(notices)
-                result["revision"] = detail["revision"]
-                if any(item["code"] in ("rate_limited", "platform_access", "platform_disconnected") for item in notices):
-                    break
-            except WorkspaceError as exc:
-                warnings.append(warning(exc.code, str(exc)))
-                if exc.code in ("rate_limited", "event_finished", "event_closed", "platform_disconnected", "platform_access"):
-                    break
-        result["partial"] = bool(warnings)
+        if not args.apply:
+            projected = deepcopy(events.load_event(root))
+            planned, _, _, _, _ = plan_board(projected, board_snapshot)
+            for start in range(0, len(planned), 50):
+                updates.apply_changes(projected, {"changes": planned[start:start + 50], "supersedes": None})
+            plan, plan_warnings = preview_selection(root, full=True, no_files=args.no_files,
+                                                    visible=visible, event_override=projected)
+            warnings.append(warning("preview_board_only", "Full preview checks the board. Applying it opens visible challenges."))
+            warnings.extend(plan_warnings)
+            result.update({k: plan[k] for k in ("tasks", "skipped", "summary", "tracking_implications", "downloads_disabled")})
+            return result, warnings
+        batch, batch_warnings = sync_batch(root, full=True, no_files=args.no_files, visible=visible)
+        warnings.extend(batch_warnings)
+        result["details"] = {
+            task["id"]: {
+                "changes": task["changes"], "conflicts": task["conflicts"], "downloads": task["downloads"],
+                "missing_files": task["missing_files"], "revision": batch["revision"],
+            }
+            for task in batch["tasks"] if task["status"] in ("ok", "partial")
+        }
+        result.update({k: batch[k] for k in ("tasks", "skipped", "summary", "incomplete", "retry_command", "partial")})
+        result["revision"] = batch["revision"]
         return result, warnings
-    return refresh(root, selector=args.selector, apply=args.apply, no_files=args.no_files, resolution=args.resolve)
+    if selectors or categories or incomplete:
+        if not args.apply:
+            return preview_selection(root, selectors=selectors, categories=categories,
+                                     incomplete=incomplete, no_files=args.no_files)
+        if len(selectors) == 1 and not categories and not incomplete:
+            return refresh(root, selector=selectors[0], apply=True, no_files=args.no_files, resolution=args.resolve)
+        return sync_batch(root, selectors=selectors, categories=categories,
+                          incomplete=incomplete, no_files=args.no_files)
+    return refresh(root, apply=args.apply, no_files=args.no_files)
 
 
 def automatic(root, selector=None):

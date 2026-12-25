@@ -36,6 +36,9 @@ In Codex use `$ctf-sync` and `$ctf-watch`. Claude Code, Antigravity and OpenCode
 | `ctf-agent sync --changes` | Read unread board changes and get a token for the displayed history. |
 | `ctf-agent sync --ack TOKEN` | Acknowledge that history locally. Changes recorded since it was displayed stay unread. |
 | `ctf-agent sync --apply` | Refresh visible challenge names, categories, and point values. |
+| `ctf-agent sync ID1 ID2` | Zero-open local preview for selected challenges: shows which tasks will open, file counts, unknown sizes, and verification needs. |
+| `ctf-agent sync --category CAT` | Zero-open local preview for challenges in a category (repeatable). Add `--apply` to fetch details and files. |
+| `ctf-agent sync --incomplete` | Preview failed, partial, or unreached batch items (never unrelated unopened tasks unless scoped with IDs or `--category`). Add `--apply` to retry. |
 | `ctf-agent sync ID --apply` | Open a selected challenge and refresh its statement and files. |
 | `ctf-agent sync --full --apply` | Open visible linked challenges and refresh their statements and files. Use `--no-files` to skip downloads on this run. |
 | `ctf-agent watch --interval 60` | Run a foreground board refresh until Ctrl+C, disconnect, or cutoff. Use `--json` for line-delimited envelopes. |
@@ -53,7 +56,7 @@ Locked previews are counted and skipped. A previously visible challenge can beco
 
 ## Files and compatibility
 
-Supported attachments download when challenge details open, with a 64 MiB limit per file and a 256 MiB limit for a full refresh. Registered originals are stored privately in `.ctf/attachments/` under their SHA-256 digest. A sync result gives the relative path. A different digest creates a new version. Treat the contents as untrusted and inspect them only in a suitable isolated environment. For unsupported file locations, conflicting filenames or oversized files, use the event browser and the existing manual registration flow. Signed URLs stay in memory during retrieval. [CTFd file delivery](https://github.com/CTFd/CTFd/blob/3.8.9/CTFd/views.py#L393)
+Supported attachments download when challenge details open, with a 64 MiB limit per file and a 256 MiB limit for a batch or full refresh. Transfer budgets are enforced even across failed, truncated, timed-out, or oversized streams. Registered originals are stored privately in `.ctf/attachments/` under their SHA-256 digest. A sync result gives the relative path. Verified local copies reuse cached HTTP validators (`ETag` / `Last-Modified`) when the origin and path match (ignoring ephemeral query strings and signed tokens); a `304 Not Modified` response reuses local bytes with zero budget cost and no duplicate version. If the server does not supply validators, verification requires a download and the preview/result discloses it. A different digest creates a new version, preserves earlier bytes, and marks only the affected challenge stale. Treat the contents as untrusted and inspect them only in a suitable isolated environment. For unsupported file locations, conflicting filenames or oversized files, use the event browser and the existing manual registration flow. Signed URLs stay in memory during retrieval and are never stored in `event.json` or `ctfd-cache.json`. [CTFd file delivery](https://github.com/CTFd/CTFd/blob/3.8.9/CTFd/views.py#L393)
 
 CTFolio 0.2.0 was tested with synthetic public and private boards on CTFd 3.8.9 over HTTPS. Custom challenge plugins, SSO, disabled player tokens, and deployments that change the API response can require the manual workflow. Result confirmations and the local scoring policy remain player-controlled.
 
