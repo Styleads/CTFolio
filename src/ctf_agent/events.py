@@ -10,30 +10,33 @@ from .storage import (
 
 EVENT_SCHEMA = 2
 LINKED_SCHEMA = 3
+PLATFORM_SCHEMA = 4
 
 
 def load_event(root):
     marker = root / ".ctf"
     ensure_directory(marker)
     try:
-        event = read_record(marker / "event.json", (1, EVENT_SCHEMA, LINKED_SCHEMA))
+        event = read_record(marker / "event.json", (1, EVENT_SCHEMA, LINKED_SCHEMA, PLATFORM_SCHEMA))
     except FileNotFoundError:
         raise WorkspaceError("missing_context", "The event marker is missing.") from None
     try:
         UUID(event["event_id"])
-        extended = event["schema_version"] == LINKED_SCHEMA
+        extended = event["schema_version"] in (LINKED_SCHEMA, PLATFORM_SCHEMA)
         proposal(event["import"], extended=extended)
+        provider = None
         if "platform" in event:
-            from .ctfd import validate_platform
+            from . import providers
             if not extended:
                 raise ValueError
-            validate_platform(event["platform"], event["current"])
+            providers.validate_platform(event["platform"], event["current"], schema_version=event["schema_version"])
+            provider = providers.platform_provider(event)
             opened = event.get("opened_details", [])
             if not isinstance(opened, list) or not set(opened) <= event["platform"]["observed"].keys():
                 raise ValueError
             if "board_tracking" in event:
                 from .board_history import validate
-                validate(event["board_tracking"])
+                validate(event["board_tracking"], provider=provider)
         revision = event["revision"]
         if type(revision) is not int:
             raise ValueError
@@ -63,7 +66,7 @@ def load_event(root):
                     raise ValueError
                 if "board_changes" in response:
                     from .board_history import validate_changes
-                    validate_changes(response["board_changes"], ids)
+                    validate_changes(response["board_changes"], ids, provider=provider)
                 if "attachment" in response:
                     info = response["attachment"]
                     name = attachment_name(info["name"])
@@ -122,7 +125,13 @@ def backup_legacy(root):
 
 
 def initialize(root, raw, *, platform=None, event_id=None, board_tracking=None):
-    imported = proposal(raw, extended=platform is not None)
+    from . import providers
+
+    extended = platform is not None or (
+        isinstance(raw, dict) and isinstance(raw.get("challenges"), list)
+        and not (1 <= len(raw["challenges"]) <= 100)
+    )
+    imported = proposal(raw, extended=extended)
     marker = root / ".ctf"
     marker_file = marker / "event.json"
     if marker_file.exists() or marker_file.is_symlink():
@@ -132,7 +141,7 @@ def initialize(root, raw, *, platform=None, event_id=None, board_tracking=None):
     with writer_lock(marker):
         if marker_file.exists() or marker_file.is_symlink():
             event = load_event(root)
-            if (proposal(event["import"], extended=event["schema_version"] == LINKED_SCHEMA) != imported
+            if (proposal(event["import"], extended=event["schema_version"] in (LINKED_SCHEMA, PLATFORM_SCHEMA)) != imported
                     or event.get("platform") != platform):
                 raise WorkspaceError("event_exists", "This workspace has a different import. Use update to extend it.")
         else:
@@ -141,7 +150,11 @@ def initialize(root, raw, *, platform=None, event_id=None, board_tracking=None):
                 "created_at": utc_now(), "import": imported,
             }
             if platform is not None:
-                event.update(schema_version=LINKED_SCHEMA, platform=platform, current=imported,
+                target_schema = PLATFORM_SCHEMA if providers.needs_schema_4(platform) else LINKED_SCHEMA
+                event.update(schema_version=target_schema, platform=platform, current=imported,
+                             updates=[], work_revisions={}, attachments={}, hint_purchases={})
+            elif not (1 <= len(imported["challenges"]) <= 100):
+                event.update(schema_version=LINKED_SCHEMA, current=imported,
                              updates=[], work_revisions={}, attachments={}, hint_purchases={})
             else:
                 event = upgrade_record(event)

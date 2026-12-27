@@ -1,268 +1,48 @@
 """Participant-facing CTFd API transport and response projection."""
 
 import re
-import time
-from http.client import HTTPException
-from urllib.error import HTTPError
 from urllib.parse import unquote, urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .models import attachment_name, challenge_patch, challenge_spec
+from . import providers
+from .models import attachment_name, challenge_spec
+from .providers import (
+    DownloadError, HTTPClient, NoRedirect, RateLimited, base_url, clean_header, origin, origin_key,
+)
 from .storage import WorkspaceError, parse_json
 
+PROVIDER = "ctfd"
 ID = re.compile(r"ctfd:[1-9][0-9]{0,9}")
 API = "/api/v1/challenges"
-
-
-def base_url(value):
-    try:
-        parts = urlsplit(value)
-        path = parts.path.rstrip("/")
-        if (parts.scheme != "https" or not parts.hostname or parts.username is not None
-                or parts.password is not None or parts.query or parts.fragment or not value.isascii()
-                or not re.fullmatch(r"(?:/[A-Za-z0-9_.~-]+)*", path)
-                or any(part in (".", "..") for part in path.split("/"))
-                or any(ord(char) <= 32 for char in value) or "\\" in value):
-            raise ValueError
-        port = parts.port
-        host = parts.hostname
-        authority = f"[{host}]" if ":" in host else host
-        return f"https://{authority}{f':{port}' if port not in (443, None) else ''}{path}"
-    except (ValueError, TypeError, AttributeError):
-        raise WorkspaceError("invalid_url", "Supply the HTTPS base URL of the CTFd event.") from None
-
-
-def origin(value):
-    parsed = urlsplit(value)
-    return parsed.scheme, parsed.hostname, parsed.port or 443
-
-
-def origin_key(value):
-    scheme, host, port = origin(value)
-    if scheme != "https" or not host:
-        raise ValueError
-    authority = f"[{host}]" if ":" in host else host
-    return f"https://{authority}{f':{port}' if port != 443 else ''}"
-
-
-def clean_header(value, limit, token=None):
-    if not isinstance(value, str):
-        return None
-    cleaned = value.strip()
-    if not cleaned or len(cleaned) > limit or any(ord(char) < 32 or ord(char) >= 127 for char in cleaned):
-        return None
-    if token and token in cleaned:
-        return None
-    return cleaned
-
-
-def validate_platform(platform, state):
-    from uuid import UUID
-
-    if (set(platform) != {"url", "id", "observed", "unavailable"}
-            or base_url(platform["url"]) != platform["url"]
-            or str(UUID(platform["id"])) != platform["id"]):
-        raise ValueError
-    known = {item.get("platform_id") for item in state["challenges"]}
-    observed = platform["observed"]
-    if not isinstance(observed, dict) or not set(observed) <= known:
-        raise ValueError
-    for key, values in observed.items():
-        if (not ID.fullmatch(key) or not isinstance(values, dict)
-                or not values.keys() <= {"title", "category", "points", "statement", "attachments"}):
-            raise ValueError
-        challenge_patch(values)
-    unavailable = platform["unavailable"]
-    if not isinstance(unavailable, list) or not set(unavailable) <= observed.keys():
-        raise ValueError
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
-class RateLimited(WorkspaceError):
-    def __init__(self, retry_after):
-        super().__init__("rate_limited", "CTFd requested a slower refresh rate.")
-        self.retry_after = retry_after
-
-
-class DownloadError(WorkspaceError):
-    def __init__(self, code, message, bytes_read=0):
-        super().__init__(code, message)
-        self.bytes_read = bytes_read
-
-
 UNSUPPORTED_STATEMENT = "CTFd did not supply a supported statement."
+CAPABILITIES = {
+    "board": True,
+    "detail": True,
+    "detail_opens_challenge": True,
+    "attachments": True,
+    "authenticated_board": True,
+    "pagination": True,
+    "hidden_placeholders": True,
+    "per_challenge_detail_endpoint": True,
+}
 
 
-class Client:
-    def __init__(self, base, token=None, storage_origins=()):
-        self.base = base_url(base)
-        self.token = token
-        self.storage_origins = storage_origins
-        self.opener = build_opener(ProxyHandler({}), NoRedirect())
+def validate_platform(platform, state, *, schema_version=3):
+    return providers.validate_platform(platform, state, schema_version=schema_version)
 
-    def download(self, url, limit, *, validator=None):
-        bytes_read = 0
-        for hop in range(4):
-            headers = {"Accept": "*/*"}
-            try:
-                hop_origin = origin_key(url)
-                hop_path = urlsplit(url).path or "/"
-            except ValueError:
-                raise DownloadError("platform_file_unavailable", "Invalid CTFd file location.", bytes_read=bytes_read) from None
-            conditional = False
-            if (isinstance(validator, dict) and validator.get("origin") == hop_origin
-                    and validator.get("path") == hop_path):
-                etag = clean_header(validator.get("etag"), 256, self.token)
-                last_modified = clean_header(validator.get("last_modified"), 128, self.token)
-                if etag:
-                    headers["If-None-Match"] = etag
-                    conditional = True
-                if last_modified:
-                    headers["If-Modified-Since"] = last_modified
-                    conditional = True
-            try:
-                with self.opener.open(Request(url, headers=headers), timeout=8) as response:
-                    content_type = response.headers.get_content_type()
-                    if content_type in ("text/html", "application/xhtml+xml"):
-                        raise DownloadError("platform_file_unavailable", "Retrieve this file in the event browser.",
-                                            bytes_read=bytes_read)
-                    declared = response.headers.get("Content-Length")
-                    if declared is not None:
-                        declared = declared.strip()
-                        if not declared.isdecimal():
-                            raise DownloadError("platform_unavailable", "CTFd returned an incomplete response.",
-                                                bytes_read=bytes_read)
-                        if int(declared) > limit:
-                            raise DownloadError("platform_size", "The platform response exceeds the transfer limit.",
-                                                bytes_read=bytes_read)
-                    deadline = time.monotonic() + 30
-                    body = bytearray()
-                    while len(body) <= limit:
-                        chunk = response.read1(min(65536, limit + 1 - len(body)))
-                        if not chunk:
-                            break
-                        bytes_read += len(chunk)
-                        body.extend(chunk)
-                        if time.monotonic() > deadline:
-                            raise DownloadError("platform_unavailable", "The CTFd transfer timed out.",
-                                                bytes_read=bytes_read)
-                    if len(body) > limit:
-                        raise DownloadError("platform_size", "The platform response exceeds the transfer limit.",
-                                            bytes_read=bytes_read)
-                    if declared is not None and int(declared) != len(body):
-                        raise DownloadError("platform_unavailable", "CTFd returned an incomplete response.",
-                                            bytes_read=bytes_read)
-                    etag = clean_header(response.headers.get("ETag"), 256, self.token)
-                    last_modified = clean_header(response.headers.get("Last-Modified"), 128, self.token)
-                    meta = ({"origin": hop_origin, "path": hop_path, "etag": etag, "last_modified": last_modified}
-                            if etag or last_modified else None)
-                    return {"status": "downloaded", "content": bytes(body), "bytes_read": bytes_read,
-                            "validator": meta}
-            except HTTPError as exc:
-                with exc:
-                    err_headers = exc.headers or {}
-                    if exc.code == 304:
-                        if not conditional:
-                            raise DownloadError("platform_response", "CTFd returned an unexpected 304 response.",
-                                                bytes_read=bytes_read) from None
-                        etag = clean_header(err_headers.get("ETag"), 256, self.token) or clean_header(
-                            validator.get("etag"), 256, self.token)
-                        last_modified = clean_header(err_headers.get("Last-Modified"), 128, self.token) or clean_header(
-                            validator.get("last_modified"), 128, self.token)
-                        meta = ({"origin": hop_origin, "path": hop_path, "etag": etag, "last_modified": last_modified}
-                                if etag or last_modified else None)
-                        return {"status": "not_modified", "bytes_read": bytes_read, "validator": meta}
-                    if exc.code in (301, 302, 303, 307, 308):
-                        try:
-                            target = urljoin(url, err_headers.get("Location", ""))
-                            parsed = urlsplit(target)
-                            allowed = (parsed.username is None and parsed.password is None
-                                       and origin(target) in self.storage_origins)
-                        except ValueError:
-                            allowed = False
-                        if allowed:
-                            url = target
-                            continue
-                        raise DownloadError("platform_file_unavailable",
-                                            "Download redirected to an unapproved storage origin.",
-                                            bytes_read=bytes_read) from None
-                    if exc.code == 429:
-                        from datetime import UTC, datetime
-                        from email.utils import parsedate_to_datetime
 
-                        value = err_headers.get("Retry-After", "")
-                        try:
-                            delay = int(value) if value.isdecimal() and len(value) <= 10 else (
-                                parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
-                        except (ValueError, TypeError, OverflowError):
-                            delay = 60
-                        raise RateLimited(max(0, delay)) from None
-                    if exc.code in (401, 403) or 300 <= exc.code < 400:
-                        raise DownloadError("platform_access",
-                                            "CTFd denied access. Check event visibility, membership and the player token.",
-                                            bytes_read=bytes_read) from None
-                    if exc.code == 404:
-                        raise DownloadError("platform_file_unavailable", "The CTFd file is unavailable.",
-                                            bytes_read=bytes_read) from None
-                    raise DownloadError("platform_unavailable", "The CTFd request failed.",
-                                        bytes_read=bytes_read) from None
-            except (OSError, HTTPException, ValueError):
-                raise DownloadError("platform_unavailable", "Could not complete the CTFd request.",
-                                    bytes_read=bytes_read) from None
-        raise DownloadError("platform_file_unavailable", "The file exceeded the redirect limit.", bytes_read=bytes_read)
+class Client(HTTPClient):
+    provider = PROVIDER
+    label = "CTFd"
+    capabilities = CAPABILITIES
 
     def get(self, url, limit, *, attachment=False):
         if attachment:
             return self.download(url, limit)["content"]
-        for hop in range(4):
-            headers = {"Accept": "application/json"}
-            if hop == 0 and origin(url) == origin(self.base) and self.token:
-                headers["Authorization"] = f"Token {self.token}"
-                # CTFd 3.8 checks request.is_json before authenticating an API token.
-                headers["Content-Type"] = "application/json"
-            try:
-                with self.opener.open(Request(url, headers=headers), timeout=8) as response:
-                    content_type = response.headers.get_content_type()
-                    if content_type != "application/json":
-                        raise WorkspaceError("platform_response", "CTFd returned a non-JSON response.")
-                    deadline = time.monotonic() + 30
-                    body = bytearray()
-                    while len(body) <= limit:
-                        chunk = response.read1(min(65536, limit + 1 - len(body)))
-                        if not chunk:
-                            break
-                        body.extend(chunk)
-                        if time.monotonic() > deadline:
-                            raise WorkspaceError("platform_unavailable", "The CTFd transfer timed out.")
-                    if len(body) > limit:
-                        raise WorkspaceError("platform_size", "The platform response exceeds the transfer limit.")
-                    declared = response.headers.get("Content-Length")
-                    if declared and (not declared.isdecimal() or int(declared) != len(body)):
-                        raise WorkspaceError("platform_unavailable", "CTFd returned an incomplete response.")
-                    return bytes(body)
-            except HTTPError as exc:
-                with exc:
-                    if exc.code == 429:
-                        from datetime import UTC, datetime
-                        from email.utils import parsedate_to_datetime
-
-                        value = exc.headers.get("Retry-After", "")
-                        try:
-                            delay = int(value) if value.isdecimal() and len(value) <= 10 else (
-                                parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
-                        except (ValueError, TypeError, OverflowError):
-                            delay = 60
-                        raise RateLimited(max(0, delay)) from None
-                    if exc.code in (401, 403) or 300 <= exc.code < 400:
-                        raise WorkspaceError("platform_access", "CTFd denied access. Check event visibility, membership and the player token.") from None
-                    raise WorkspaceError("platform_unavailable", "The CTFd request failed.") from None
-            except (OSError, HTTPException, ValueError):
-                raise WorkspaceError("platform_unavailable", "Could not complete the CTFd request.") from None
-        raise WorkspaceError("platform_file_unavailable", "The file exceeded the redirect limit.")
+        auth = ()
+        if self.token:
+            # CTFd 3.8 checks request.is_json before authenticating an API token.
+            auth = (("Authorization", f"Token {self.token}"), ("Content-Type", "application/json"))
+        return self.request_json_bytes(url, limit, auth_headers=auth)
 
     def response(self, url):
         raw = self.get(url, 2 << 20)
@@ -371,10 +151,9 @@ def remote_id(entry):
 
 def summary(entry):
     try:
+        points = entry.get("value")
         fields = challenge_spec({"id": "CTFD-001", "title": entry["name"],
-                                 "category": entry.get("category") or None, "points": entry["value"]})
-        if fields["points"] is None:
-            raise ValueError
+                                 "category": entry.get("category") or None, "points": points})
         return {key: fields[key] for key in ("title", "category", "points")}
     except (KeyError, ValueError, WorkspaceError):
         raise WorkspaceError("platform_response", "CTFd returned invalid challenge metadata.") from None

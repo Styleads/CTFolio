@@ -1,16 +1,16 @@
 """Private board observations and per-profile acknowledgments."""
 
-from . import ctfd, events, updates
+from . import events, providers, updates
 from .models import challenge_patch
 from .paths import profile_roots
 from .storage import WorkspaceError, ensure_directory, read_record, write_record, writer_lock
 
 
-def validate(tracking):
+def validate(tracking, *, provider=None):
     if tracking.get("schema_version") != 1:
         raise WorkspaceError("unsupported_schema", "Use a compatible CTFolio version for board history.")
     for key, row in tracking["snapshot"].items():
-        if not ctfd.ID.fullmatch(key) or type(row["visible"]) is not bool:
+        if not providers.valid_remote_id(key, provider=provider) or type(row["visible"]) is not bool:
             raise ValueError
         fields = {name: row[name] for name in ("title", "points") if name in row}
         if (fields or row["visible"]) and len(fields) != 2:
@@ -19,12 +19,12 @@ def validate(tracking):
             challenge_patch(fields)
 
 
-def validate_changes(rows, ids):
+def validate_changes(rows, ids, *, provider=None):
     if not isinstance(rows, list):
         raise ValueError
     for row in rows:
         if (row["kind"] not in ("new", "unlocked", "returned", "unavailable", "renamed", "points")
-                or not ctfd.ID.fullmatch(row["platform_id"])
+                or not providers.valid_remote_id(row["platform_id"], provider=provider)
                 or (row["id"] != row["platform_id"] and row["id"] not in ids)):
             raise ValueError
         challenge_patch({"title": row["title"], "points": row["points"]})
@@ -47,7 +47,7 @@ def observe(original, event, board, changes, *, baseline=False, partial=False):
     transitions = []
     # An empty board after discovery has ambiguous visibility on CTFd.
     keys = board.keys() if partial or not board else board.keys() | previous.keys()
-    for key in sorted(keys, key=lambda key: int(key[5:])):
+    for key in sorted(keys, key=providers.remote_sort_key):
         old = previous.get(key, {})
         row = board.get(key)
         new = ({"title": row["title"], "points": row["points"], "visible": True} if row is not None

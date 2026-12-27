@@ -1,4 +1,4 @@
-"""Optional CTFd event linking, reconciliation, and foreground monitoring."""
+"""Optional platform event linking, reconciliation, and foreground monitoring."""
 
 import hashlib
 import os
@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from . import attachments, board_history, ctfd, events, updates
+from . import attachments, board_history, events, providers, updates
 from .finish_state import require_live
 from .models import attachment_name, challenge_spec, proposal, rule_status, utc_now
 from .paths import profile_roots
@@ -64,9 +64,13 @@ def config_path(event):
 
 def config_for(root, event, options=None):
     path = config_path(event)
+    provider = providers.platform_provider(event)
+    origin_value = providers.platform_origin(event)
+    competition = providers.platform_competition(event)
     if options is not None:
         record = {"schema_version": 1, "root": str(root), "event_id": event["event_id"],
-                  "url": event["platform"]["url"], **options}
+                  "provider": provider, "url": event["platform"]["url"], "origin": origin_value,
+                  "competition": competition, **options}
         path.parent.parent.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         ensure_directory(path.parent.parent, create=True)
         ensure_directory(path.parent, create=True)
@@ -78,38 +82,70 @@ def config_for(root, event, options=None):
         record = read_record(path, 1)
     except FileNotFoundError:
         raise WorkspaceError("platform_disconnected", "Enable this connection locally with sync --connect.") from None
+    try:
+        record_origin = record.get("origin") or providers.origin_key(record["url"])
+    except (KeyError, ValueError, TypeError):
+        raise WorkspaceError("platform_disconnected", "This workspace has no matching local connection authorization.") from None
     if (record.get("root") != str(root) or record.get("event_id") != event["event_id"]
-            or record.get("url") != event["platform"]["url"]):
+            or record.get("url") != event["platform"]["url"]
+            or record.get("provider", "ctfd") != provider
+            or record_origin != origin_value
+            or record.get("competition") != competition):
         raise WorkspaceError("platform_disconnected", "This workspace has no matching local connection authorization.")
     return record
 
 
-def make_client(url, options):
+def cache_path(root, event):
+    return root / ".ctf" / f"{providers.platform_provider(event)}-cache.json"
+
+
+def refresh_lock_name(event):
+    return f"{providers.platform_provider(event)}-refresh.lock"
+
+
+def watch_lock_name(event):
+    return f"{providers.platform_provider(event)}-watch.lock"
+
+
+def make_client(provider, url, options):
     token = token_at(Path(options["token_file"])) if options["token_file"] else None
-    return ctfd.Client(url, token, tuple(ctfd.origin(value) for value in options["storage_origins"]))
+    return providers.make_client(provider, url, token, tuple(providers.origin(value) for value in options["storage_origins"]))
 
 
 def settings(args):
     return {"token_file": str(args.token_file.expanduser().absolute()) if args.token_file else None,
-            "no_files": args.no_files, "storage_origins": [ctfd.base_url(host) for host in args.storage_origin]}
+            "no_files": args.no_files, "storage_origins": [providers.base_url(host, label="storage") for host in args.storage_origin]}
 
 
-def stable_id(category, used):
-    prefix = re.sub(r"[^A-Z0-9]", "", (category or "CTFD").upper())[:20]
+def stable_id(category, used, default_prefix="CTFD"):
+    prefix = re.sub(r"[^A-Z0-9]", "", (category or default_prefix).upper())[:20]
     if not prefix or prefix[0] not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-        prefix = "CTFD"
+        prefix = default_prefix
     number = 1
     while f"{prefix}-{number:03}" in used:
         number += 1
     return f"{prefix}-{number:03}"
 
 
-def new_platform(url):
-    return {"id": str(uuid4()), "url": url, "observed": {}, "unavailable": []}
+def new_platform(url, *, provider="ctfd", competition=None):
+    if provider == "ctfd" and competition is None:
+        return {"id": str(uuid4()), "url": url, "observed": {}, "unavailable": []}
+    return {
+        "provider": provider,
+        "id": str(uuid4()),
+        "url": url,
+        "origin": providers.origin_key(url),
+        "competition": competition,
+        "observed": {},
+        "unavailable": [],
+    }
 
 
 def plan_board(event, board):
     platform = event["platform"]
+    provider = providers.platform_provider(platform)
+    label = providers.PROVIDER_LABELS[provider]
+    default_prefix = "CTFD" if provider == "ctfd" else provider.upper()
     observed = platform["observed"]
     used = {item["id"] for item in events.current(event)["challenges"]}
     aliases = {alias for item in events.current(event)["challenges"]
@@ -123,26 +159,27 @@ def plan_board(event, board):
         unavailable = previous
     changes = []
     conflicts = []
-    for key, values in sorted(board.items(), key=lambda pair: int(pair[0][5:])):
+    for key, values in sorted(board.items(), key=lambda pair: providers.remote_sort_key(pair[0])):
         if values is None:
             continue
         current = events.current(event)["challenges"]
         local = next((item for item in current if item.get("platform_id") == key), None)
         if local is None:
-            candidates = [item["id"] for item in current if item.get("platform_id") == key[5:]
+            bare_id = providers.native_id(key, provider)
+            candidates = [item["id"] for item in current if item.get("platform_id") == bare_id
                           or (not item.get("platform_id") and item["title"] == values["title"]
                               and item["category"] == values["category"])]
             if candidates:
                 conflicts.append({"remote": key, "candidates": candidates})
                 continue
-            identifier = stable_id(values["category"], used)
+            identifier = stable_id(values["category"], used, default_prefix=default_prefix)
             used.add(identifier)
             changes.append({"kind": "add_challenge", "challenge": challenge_spec(
                 {"id": identifier, "platform_id": key, **values})})
             observed[key] = dict(values)
         else:
             plan_fields(event, local, values, changes, conflicts)
-    warnings = [warning("empty_board", "CTFd returned an empty board. Existing challenge availability was preserved.")] if not board and observed else []
+    warnings = [warning("empty_board", f"{label} returned an empty board. Existing challenge availability was preserved.")] if not board and observed else []
     return changes, conflicts, warnings, sorted(unavailable - previous), sorted(previous - unavailable)
 
 
@@ -167,19 +204,34 @@ def plan_fields(event, local, remote, changes, conflicts, resolution=None):
 
 
 def init(root, raw, args):
-    url = ctfd.base_url(args.ctfd)
+    ctfd_url = getattr(args, "ctfd", None)
+    if ctfd_url:
+        provider = "ctfd"
+        url = providers.base_url(ctfd_url, label="CTFd")
+    else:
+        provider = getattr(args, "provider", None)
+        if provider not in providers.SUPPORTED_PROVIDERS:
+            raise WorkspaceError("unsupported_provider", f"Unsupported platform provider: {provider!r}.")
+        url = providers.base_url(getattr(args, "url", None), label=providers.PROVIDER_LABELS[provider])
+    competition = providers.validate_competition(getattr(args, "competition", None))
     if (root / ".ctf" / "event.json").exists():
         raise WorkspaceError("event_exists", "Use sync --connect for an existing workspace.")
     state = proposal(raw, extended=True)
     # An empty board before start can be imported when the organizer permits access.
     permission({k: v for k, v in state.items() if k != "starts_at"})
     options = settings(args)
-    board = make_client(url, options).board()
-    event = {"event_id": str(uuid4()), "platform": new_platform(url), "schema_version": 3, "current": state}
+    client = make_client(provider, url, options)
+    client_caps = getattr(client, "capabilities", providers.capabilities(provider))
+    if not client_caps.get("board", True):
+        raise WorkspaceError("unsupported_capability", f"{providers.PROVIDER_LABELS[provider]} does not support board discovery.")
+    board = client.board()
+    platform = new_platform(url, provider=provider, competition=competition)
+    schema_version = 4 if providers.needs_schema_4(platform) else 3
+    event = {"event_id": str(uuid4()), "platform": platform, "schema_version": schema_version, "current": state}
     changes, conflicts, warnings, _, _ = plan_board(event, board)
     for start in range(0, len(changes), 50):
         updates.apply_changes(event, {"changes": changes[start:start + 50], "supersedes": None})
-    ctfd.validate_platform(event["platform"], state)
+    providers.validate_platform(event["platform"], state, schema_version=schema_version)
     board_history.observe({}, event, board, changes, baseline=True)
     cache(root, event)  # Reject newer cache formats before committing the link.
     config_for(root, event, options)
@@ -189,11 +241,12 @@ def init(root, raw, args):
     except (OSError, WorkspaceError):
         config_path(event).unlink(missing_ok=True)
         raise
-    with writer_lock(root / ".ctf", name="ctfd-refresh.lock"):
+    with writer_lock(root / ".ctf", name=refresh_lock_name(event)):
         saved = cache(root, event)
         if not saved["board"]:
-            board_checked(root, saved, time.time())
-    result.update(locked=sum(item is None for item in board.values()), conflicts=conflicts, linked=True)
+            board_checked(root, saved, time.time(), event=event)
+    result.update(locked=sum(item is None for item in board.values()), conflicts=conflicts, linked=True,
+                  provider=provider, competition=competition)
     return result, warnings
 
 
@@ -207,7 +260,7 @@ def valid_validator(value):
     etag = value.get("etag")
     last_modified = value.get("last_modified")
     try:
-        if (not isinstance(origin_value, str) or ctfd.base_url(origin_value) != origin_value
+        if (not isinstance(origin_value, str) or providers.base_url(origin_value, label="storage") != origin_value
                 or urlsplit(origin_value).path != ""):
             return False
     except WorkspaceError:
@@ -219,19 +272,19 @@ def valid_validator(value):
         return False
     if type(size) is not int or size < 0:
         return False
-    if etag is not None and ctfd.clean_header(etag, 256) != etag:
+    if etag is not None and providers.clean_header(etag, 256) != etag:
         return False
-    if last_modified is not None and ctfd.clean_header(last_modified, 128) != last_modified:
+    if last_modified is not None and providers.clean_header(last_modified, 128) != last_modified:
         return False
     return etag is not None or last_modified is not None
 
 
-def clean_validators(raw):
+def clean_validators(raw, provider=None):
     if not isinstance(raw, dict):
         return {}
     result = {}
     for key, entries in raw.items():
-        if not isinstance(key, str) or not ctfd.ID.fullmatch(key) or not isinstance(entries, dict):
+        if not isinstance(key, str) or not providers.valid_remote_id(key, provider=provider) or not isinstance(entries, dict):
             continue
         valid_entries = {}
         for name, item in entries.items():
@@ -249,21 +302,22 @@ def clean_validators(raw):
     return result
 
 
-def clean_pending_batch(raw):
+def clean_pending_batch(raw, provider=None):
     if not isinstance(raw, list):
         return []
     seen = []
     for key in raw:
-        if isinstance(key, str) and ctfd.ID.fullmatch(key) and key not in seen:
+        if isinstance(key, str) and providers.valid_remote_id(key, provider=provider) and key not in seen:
             seen.append(key)
     return seen
 
 
 def cache(root, event):
+    provider = providers.platform_provider(event)
     default = {"schema_version": 2, "connection": event["platform"]["id"], "board": 0,
                "details": {}, "retry": 0, "checks": {}, "validators": {}, "pending_batch": []}
     try:
-        value = read_record(root / ".ctf" / "ctfd-cache.json", (1, 2))
+        value = read_record(cache_path(root, event), (1, 2))
         if (value.get("connection") == default["connection"]
                 and type(value.get("board")) in (int, float) and type(value.get("retry")) in (int, float)
                 and isinstance(value.get("details"), dict)
@@ -271,8 +325,8 @@ def cache(root, event):
             checks = value.get("checks", {})
             if isinstance(checks, dict) and all(valid_check(item) for item in checks.values()):
                 return {**value, "schema_version": 2, "checks": checks,
-                        "validators": clean_validators(value.get("validators")),
-                        "pending_batch": clean_pending_batch(value.get("pending_batch"))}
+                        "validators": clean_validators(value.get("validators"), provider=provider),
+                        "pending_batch": clean_pending_batch(value.get("pending_batch"), provider=provider)}
     except WorkspaceError as exc:
         if exc.code == "unsupported_schema":
             raise
@@ -357,7 +411,7 @@ def incomplete_reason(root, event, cached, challenge, *, scoped, downloads_disab
 
 
 def update_pending_batch(root, event, *, complete=(), pending=()):
-    with writer_lock(root / ".ctf", name="ctfd-refresh.lock"):
+    with writer_lock(root / ".ctf", name=refresh_lock_name(event)):
         saved = cache(root, event)
         items = [key for key in saved["pending_batch"] if key not in complete]
         for key in pending:
@@ -365,7 +419,7 @@ def update_pending_batch(root, event, *, complete=(), pending=()):
                 items.append(key)
         if items != saved["pending_batch"]:
             saved["pending_batch"] = items
-            save_cache(root, saved)
+            save_cache(root, saved, event=event)
         return items
 
 
@@ -389,14 +443,15 @@ def valid_check(item):
             and all(isinstance(name, str) for name in item.get("missing", [])))
 
 
-def save_cache(root, saved):
-    write_record(root / ".ctf" / "ctfd-cache.json", saved)
+def save_cache(root, saved, *, event=None):
+    target = cache_path(root, event) if event is not None else root / ".ctf" / "ctfd-cache.json"
+    write_record(target, saved)
 
 
-def board_checked(root, saved, now):
+def board_checked(root, saved, now, *, event=None):
     saved["board"] = now
     saved["checks"]["board"] = {"at": now, "outcome": "ok"}
-    save_cache(root, saved)
+    save_cache(root, saved, event=event)
 
 
 def check_status(stamp, latest, ttl, now, action):
@@ -431,7 +486,11 @@ def status(root, event, *, details=False):
     saved = cache(root, event)
     now = time.time()
     unread = board_history.unread(root, event)["changes"]
-    result = {"linked": True, "authorized": configuration is not None, "url": platform["url"],
+    provider = providers.platform_provider(platform)
+    result = {"linked": True, "authorized": configuration is not None, "provider": provider,
+              "url": platform["url"], "origin": providers.platform_origin(platform),
+              "competition": providers.platform_competition(platform),
+              "capabilities": providers.capabilities(provider),
               "last_success": saved["board"] or None, "unavailable": platform["unavailable"],
               "board": check_status(saved["board"], saved["checks"].get("board", {}), BOARD_TTL,
                                     now, "Refresh the board with sync --apply."),
@@ -465,30 +524,32 @@ def status(root, event, *, details=False):
 
 def save(root, original, event, changes, apply, *, options=None, transitions=()):
     if not changes and all(original.get(field) == event.get(field)
-                           for field in ("platform", "board_tracking", "opened_details")):
+                           for field in ("platform", "board_tracking", "opened_details", "schema_version")):
         if apply and options is not None:
             config_for(root, event, options)
         return []
+    provider = providers.platform_provider(event["platform"])
+    provider_label = providers.PROVIDER_LABELS[provider]
+    source_label = "CTFd participant API refresh" if provider == "ctfd" else f"{provider_label} v2 API refresh"
     differences = []
     for start in range(0, len(changes) or 1, 50):
         group = changes[start:start + 50]
         batch, stale = updates.apply_changes(event, {"changes": group, "supersedes": None})
         differences.extend(batch)
         request_id = str(uuid4())
-        label = "CTFd participant API refresh"
         response = {"event_id": event["event_id"], "revision": event["revision"] + 1, "changes": batch,
                     "stale_challenges": stale, "applied": apply}
         if start == 0 and transitions:
             response["board_changes"] = transitions
         receipt = {"revision": response["revision"], "request_id": request_id,
-                   "request_digest": updates.digest([request_id, group]), "source": {"label": "CTFd", "text": label,
-                   "message_id": request_id}, "source_digest": updates.source_fingerprint(label),
+                   "request_digest": updates.digest([request_id, group]), "source": {"label": provider_label, "text": source_label,
+                   "message_id": request_id}, "source_digest": updates.source_fingerprint(source_label),
                    "change_digest": updates.digest([group, None]), "change_scope": updates.change_scope(group),
                    "at": utc_now(), "scopes": [item["scope"] for item in batch], "response": response}
         updates.commit(root, original, event, receipt, False)
-    ctfd.validate_platform(event["platform"], events.current(event))
+    providers.validate_platform(event["platform"], events.current(event), schema_version=event["schema_version"])
     if apply:
-        if original["schema_version"] < 3 and event["schema_version"] == 3:
+        if original["schema_version"] < event["schema_version"] and event["schema_version"] in (3, 4):
             marker = root / ".ctf"
             backup = marker / f'event.v{original["schema_version"]}.backup.json'
             try:
@@ -503,7 +564,12 @@ def save(root, original, event, changes, apply, *, options=None, transitions=())
 
 
 def connect(root, args):
-    with writer_lock(root / ".ctf", wait=False, name="ctfd-refresh.lock") if args.apply else nullcontext():
+    lock_name = "ctfd-refresh.lock"
+    if args.apply:
+        original = events.load_event(root)
+        provider = providers.platform_provider(original) if "platform" in original else (getattr(args, "provider", None) or "ctfd")
+        lock_name = f"{provider}-refresh.lock"
+    with writer_lock(root / ".ctf", wait=False, name=lock_name) if args.apply else nullcontext():
         return connect_board(root, args)
 
 
@@ -511,11 +577,22 @@ def connect_board(root, args):
     original = events.load_event(root)
     require_live(root, original)
     permission(events.current(original))
-    url = ctfd.base_url(args.connect)
-    if original.get("platform", {}).get("url", url) != url:
-        raise WorkspaceError("platform_conflict", "Use a separate workspace for a different CTFd board.")
+    provider = getattr(args, "provider", None) or "ctfd"
+    if provider not in providers.SUPPORTED_PROVIDERS:
+        raise WorkspaceError("unsupported_provider", f"Unsupported platform provider: {provider!r}.")
+    competition = providers.validate_competition(getattr(args, "competition", None))
+    url = providers.base_url(args.connect, label=providers.PROVIDER_LABELS[provider])
+    if "platform" in original:
+        if (providers.platform_provider(original) != provider
+                or original["platform"]["url"] != url
+                or providers.platform_origin(original) != providers.origin_key(url)
+                or providers.platform_competition(original) != competition):
+            raise WorkspaceError("platform_conflict", "Use a separate workspace for a different platform board or competition.")
     options = settings(args)
-    board = make_client(url, options).board()
+    client = make_client(provider, url, options)
+    if not getattr(client, "capabilities", providers.capabilities(provider)).get("board", True):
+        raise WorkspaceError("unsupported_capability", f"{providers.PROVIDER_LABELS[provider]} does not support board discovery.")
+    board = client.board()
     with writer_lock(root / ".ctf") if args.apply else nullcontext():
         latest = events.load_event(root)
         updates.check_revision(latest, original["revision"])
@@ -524,20 +601,21 @@ def connect_board(root, args):
         require_live(root, latest)
         permission(events.current(latest))
         event = deepcopy(events.upgrade_record(latest))
-        event["schema_version"] = 3
         if "platform" not in event:
-            event["platform"] = new_platform(url)
+            event["platform"] = new_platform(url, provider=provider, competition=competition)
         elif not status(root, latest)["authorized"]:
             # A copied workspace must never replace the original workspace's grant.
             event["platform"]["id"] = str(uuid4())
+        event["schema_version"] = 4 if providers.needs_schema_4(event["platform"]) else 3
         mapping_changes = []
         for mapping in args.map:
-            remote, separator, selector = mapping.partition("=")
+            remote, separator, selector = mapping.rpartition("=")
             if not separator or remote not in board or board[remote] is None:
-                raise WorkspaceError("invalid_input", "Map an available remote ID using ctfd:42=LOCAL-ID.")
+                raise WorkspaceError("invalid_input", f"Map an available remote ID using {provider}:<id>=LOCAL-ID.")
             local = events.find_challenge(event, events.resolve_challenge(event, selector))
             prior = local.get("platform_id")
-            if (prior and prior not in (remote, remote[5:])
+            bare_id = providers.native_id(remote, provider)
+            if (prior and prior not in (remote, bare_id)
                     or any(item is not local and item.get("platform_id") == remote
                            for item in events.current(event)["challenges"])):
                 raise WorkspaceError("platform_conflict", "The requested identity mapping conflicts with an existing mapping.")
@@ -567,8 +645,9 @@ def connect_board(root, args):
         saved = cache(root, event)
         differences = save(root, latest, event, changes, args.apply, options=options, transitions=transitions)
     if args.apply:
-        board_checked(root, saved, time.time())
-    return {"changes": [item["scope"] for item in differences], "conflicts": conflicts, "applied": args.apply}, warnings
+        board_checked(root, saved, time.time(), event=event)
+    return {"changes": [item["scope"] for item in differences], "conflicts": conflicts, "applied": args.apply,
+            "provider": provider, "competition": competition}, warnings
 
 
 def disconnect(root, apply):
@@ -599,10 +678,12 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
     configuration = config_for(root, original)
     if selector is not None and not apply:
         return preview_selection(root, selectors=[selector], no_files=no_files)
+    provider = providers.platform_provider(original)
+    provider_label = providers.PROVIDER_LABELS[provider]
     cached = cache(root, original)
     now = time.time()
     if cached["retry"] > now:
-        raise ctfd.RateLimited(cached["retry"] - now)
+        raise providers.RateLimited(cached["retry"] - now, f"{provider_label} requested a slower refresh rate.")
     selected = None
     if selector is not None:
         selected = events.find_challenge(original, events.resolve_challenge(original, selector))
@@ -618,7 +699,7 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
     elif automatic and 0 <= now - cached["board"] < BOARD_TTL:
         return {"cached": True}, []
     # Preview operations avoid creating locks or cache files.
-    with writer_lock(root / ".ctf", wait=False, name="ctfd-refresh.lock") if apply else nullcontext():
+    with writer_lock(root / ".ctf", wait=False, name=refresh_lock_name(original)) if apply else nullcontext():
         current = events.load_event(root)
 
         def guard(event):
@@ -635,31 +716,39 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
         cached = cache(root, current)
         now = time.time()
         if cached["retry"] > now:
-            raise ctfd.RateLimited(cached["retry"] - now)
+            raise providers.RateLimited(cached["retry"] - now, f"{provider_label} requested a slower refresh rate.")
         stamp = cached["details"].get(key, 0) if selected else cached["board"]
         if automatic and 0 <= now - stamp < (DETAIL_TTL if selected else BOARD_TTL):
             return {"cached": True}, []
         check_key = key if selected else "board"
+        client_caps = providers.capabilities(provider)
         try:
-            client = make_client(current["platform"]["url"], configuration)
+            client = make_client(provider, current["platform"]["url"], configuration)
+            client_caps = getattr(client, "capabilities", client_caps)
             if selected:
+                if not client_caps.get("detail", True):
+                    raise WorkspaceError("unsupported_capability", f"{provider_label} does not support challenge detail reads.")
                 fields, references, notices = client.detail(key)
                 if resolution:
+                    if not client_caps.get("board", True):
+                        raise WorkspaceError("unsupported_capability", f"{provider_label} does not support board discovery.")
                     values = client.board().get(key)
                     if values is None:
                         raise WorkspaceError("platform_access", "This challenge is unavailable on the board.")
                     fields = {**values, **fields}
             else:
+                if not client_caps.get("board", True):
+                    raise WorkspaceError("unsupported_capability", f"{provider_label} does not support board discovery.")
                 board = client.board()
         except WorkspaceError as exc:
             if apply:
-                if isinstance(exc, ctfd.RateLimited):
+                if isinstance(exc, providers.RateLimited):
                     cached["retry"] = time.time() + exc.retry_after
                 last_download = cached["checks"].get(check_key, {})
                 cached["checks"][check_key] = {
                     **last_download, "at": now, "outcome": exc.code if exc.code in RECOVERY else "failed",
                 }
-                save_cache(root, cached)
+                save_cache(root, cached, event=current)
             raise
         with writer_lock(root / ".ctf") if apply else nullcontext():
             latest = events.load_event(root)
@@ -698,14 +787,19 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
             result["downloads"] = []
             bytes_transferred = 0
             disabled = no_files or configuration["no_files"]
-            file_notices = any(notice != ctfd.UNSUPPORTED_STATEMENT for notice in notices)
+            file_notices = any(notice not in providers.UNSUPPORTED_STATEMENTS for notice in notices)
             missing = set(references) | set(fields.get("attachments", ()))
             checked = {"at": now, "outcome": "ok", "missing": sorted(missing),
                        "downloads": "disabled" if disabled else "partial" if missing or file_notices else "complete"}
             cached["details"][key] = time.time()
             cached["checks"][key] = checked
-            save_cache(root, cached)
-            if not disabled:
+            save_cache(root, cached, event=current)
+            if not disabled and references and not client_caps.get("attachments", True):
+                warnings.append(warning(
+                    "unsupported_capability",
+                    f"{provider_label} does not support automatic attachment downloads.",
+                ))
+            elif not disabled:
                 task_validators = cached["validators"].setdefault(key, {})
                 for name, reference in references.items():
                     if reference is None:
@@ -726,7 +820,7 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                         limit = min(attachments.MAX_BYTES, max(0, budget[0]))
                         try:
                             dl = fetch_attachment(client, reference, limit, use_validator)
-                        except ctfd.DownloadError as exc:
+                        except providers.DownloadError as exc:
                             budget[0] = max(0, budget[0] - exc.bytes_read)
                             bytes_transferred += exc.bytes_read
                             raise
@@ -780,7 +874,7 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                             **att, "changed": registered["applied"], "reused": not registered["applied"],
                             "verification": verification, "path": ".ctf/attachments/" + att["sha256"],
                         })
-                    except ctfd.RateLimited as exc:
+                    except providers.RateLimited as exc:
                         cached["retry"] = time.time() + exc.retry_after
                         warnings.append(warning(exc.code, str(exc)))
                         break
@@ -798,9 +892,9 @@ def refresh(root, *, selector=None, apply=False, automatic=False, no_files=False
                 cached["pending_batch"] = [item for item in cached["pending_batch"] if item != key]
             result["missing_files"] = sorted(missing)
             result["bytes_transferred"] = bytes_transferred
-            save_cache(root, cached)
+            save_cache(root, cached, event=current)
         else:
-            board_checked(root, cached, time.time())
+            board_checked(root, cached, time.time(), event=current)
         return result, warnings
 
 
@@ -937,12 +1031,23 @@ def preview_selection(root, *, selectors=(), categories=(), incomplete=False, fu
         })
 
     warnings = []
-    tracking = (
-        f"Applying will open {will_open} challenge(s) on CTFd. "
-        "CTFd 3.8.9 may record each detail request as opened."
-    ) if will_open else "All selected challenges have already been opened locally."
+    provider = providers.platform_provider(event)
+    provider_label = providers.PROVIDER_LABELS[provider]
+    opens_challenge = providers.capabilities(provider).get("detail_opens_challenge", False)
     if will_open:
-        warnings.append(warning("tracking_implications", tracking))
+        if opens_challenge:
+            tracking = (
+                f"Applying will open {will_open} challenge(s) on CTFd. "
+                "CTFd 3.8.9 may record each detail request as opened."
+            )
+            warnings.append(warning("tracking_implications", tracking))
+        else:
+            tracking = (
+                f"Applying will fetch details for {will_open} challenge(s) from the {provider_label} "
+                "board endpoint without a separate per-challenge open call."
+            )
+    else:
+        tracking = "All selected challenges have already been opened locally."
     board_stamp = cached["board"]
     if not board_stamp or not 0 <= now - board_stamp < BOARD_TTL:
         warnings.append(warning("board_stale", "Local board snapshot is stale or unchecked. Run sync --apply to refresh it first."))
@@ -1015,7 +1120,7 @@ def sync_batch(root, *, selectors=(), categories=(), incomplete=False, full=Fals
             task_fatal = notice_codes & fatal_codes
             notice_issues = any(
                 notice["code"] != "verification_downloaded"
-                and (notice["code"] != "platform_detail" or notice["message"] != ctfd.UNSUPPORTED_STATEMENT)
+                and (notice["code"] != "platform_detail" or notice["message"] not in providers.UNSUPPORTED_STATEMENTS)
                 for notice in notices
             )
             file_issues = (bool(missing_files) and not downloads_off) or notice_issues
@@ -1125,12 +1230,17 @@ def command(root, args):
 
 def automatic(root, selector=None):
     warnings = []
+    event = events.load_event(root)
+    if not event.get("platform"):
+        return warnings
+    provider = providers.platform_provider(event)
+    label = providers.PROVIDER_LABELS[provider]
     try:
         result, notices = refresh(root, apply=True, automatic=True)
         warnings.extend(notices)
         for name in ("added", "unavailable", "returned", "changes", "conflicts"):
             if result.get(name):
-                warnings.append(warning("ctfd_" + name, f"CTFd {name}: {', '.join(map(str, result[name][:10]))}"))
+                warnings.append(warning(f"{provider}_{name}", f"{label} {name}: {', '.join(map(str, result[name][:10]))}"))
         if selector and events.load_event(root).get("platform"):
             try:
                 detail, notices = refresh(root, selector=selector, apply=True, automatic=True)
@@ -1143,9 +1253,9 @@ def automatic(root, selector=None):
             if detail.get("downloads"):
                 count = sum(item["changed"] for item in detail["downloads"])
                 if count:
-                    warnings.append(warning("ctfd_downloads", f"Registered {count} CTFd attachment versions."))
+                    warnings.append(warning(f"{provider}_downloads", f"Registered {count} {label} attachment versions."))
     except OSError:
-        warnings.append(warning("platform_storage", "CTFd refresh could not access local storage."))
+        warnings.append(warning("platform_storage", f"{label} refresh could not access local storage."))
     except WorkspaceError as exc:
         if exc.code not in ("event_finished", "event_closed", "event_not_started"):
             warnings.append(warning(exc.code, str(exc)))
@@ -1156,9 +1266,10 @@ def watch(root, interval, emit):
     if not 30 <= interval <= 3600:
         raise WorkspaceError("invalid_arguments", "Choose a watch interval between 30 and 3600 seconds.")
     event = events.load_event(root)
-    with writer_lock(root / ".ctf", wait=False, name="ctfd-watch.lock"):
-        if "platform" not in event:
-            raise WorkspaceError("platform_disconnected", "Link this workspace with sync --connect.")
+    if "platform" not in event:
+        raise WorkspaceError("platform_disconnected", "Link this workspace with sync --connect.")
+    provider_label = providers.PROVIDER_LABELS[providers.platform_provider(event)]
+    with writer_lock(root / ".ctf", wait=False, name=watch_lock_name(event)):
         config_for(root, event)
         emit({"status": "watching", "interval": interval}, [])
         failures = 0
@@ -1170,7 +1281,7 @@ def watch(root, interval, emit):
                 try:
                     data, notices = refresh(root, apply=True)
                     if data["conflicts"]:
-                        notices.append(warning("platform_conflict", "Review unresolved CTFd changes with sync."))
+                        notices.append(warning("platform_conflict", f"Review unresolved {provider_label} changes with sync."))
                     if waiting:
                         emit({"status": "recovered"}, [])
                         last_notice = None
@@ -1179,7 +1290,7 @@ def watch(root, interval, emit):
                         emit({key: value for key, value in data.items() if key != "visible"}, notices)
                     last_notice = notices
                     failures = 0
-                except ctfd.RateLimited as exc:
+                except providers.RateLimited as exc:
                     delay = max(interval, exc.retry_after)
                     notice = [warning(exc.code, str(exc))]
                     if notice != last_notice:

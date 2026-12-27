@@ -186,7 +186,7 @@ def apply_changes(event, raw):
                     raise WorkspaceError("receipt_conflict", "This receipt requires a correction to the original purchase.")
             differences.extend(record_patch(event["hint_purchases"], {receipt_id: purchase}, f"{selected}/purchases"))
     # Validate the assembled projection against the same limits used on reopen.
-    proposal(state, extended=event["schema_version"] == 3)
+    proposal(state, extended=event["schema_version"] in (3, 4))
     scopes = [item["scope"] for item in differences]
     if len(scopes) != len(set(scopes)):
         invalid("An update cannot change the same field or receipt twice.")
