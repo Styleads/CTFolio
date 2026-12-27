@@ -6,7 +6,10 @@ import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
-from . import attachments, challenges, doctor, environment, events, installation, learning, reports, sync, updates, workflow
+from . import (
+    attachments, board_import, challenges, doctor, environment, events, installation, learning,
+    providers, reports, sync, updates, workflow,
+)
 from .finish_state import read_finish
 from .models import string
 from .paths import discover_event, inventory, profile_roots
@@ -69,8 +72,9 @@ def arguments():
         "export": "preview or write a portable profile or event",
         "import": "validate and preview or restore a CTFolio bundle",
         "learn": "review local proposals or search approved lessons",
-        "sync": "preview or apply optional CTFd workspace updates",
-        "watch": "refresh a linked CTFd board in the foreground",
+        "sync": "preview or apply optional platform workspace updates",
+        "watch": "refresh a linked platform board in the foreground",
+        "board-import": "preview or import a local JSON or CSV board snapshot",
     }
     for command, description in descriptions.items():
         child = commands.add_parser(command, help=description)
@@ -79,8 +83,19 @@ def arguments():
             child.add_argument("--token-file", type=Path)
             child.add_argument("--storage-origin", action="append", default=[])
             child.add_argument("--no-files", action="store_true")
+            child.add_argument("--provider", choices=providers.SUPPORTED_PROVIDERS)
+            child.add_argument("--competition", metavar="ID")
         if command == "init":
             child.add_argument("--ctfd", metavar="URL")
+            child.add_argument("--url", metavar="URL")
+            child.add_argument("--board-file", type=Path, metavar="PATH")
+        if command == "board-import":
+            child.add_argument("path", type=Path, metavar="PATH")
+            child.add_argument("--format", choices=("json", "csv"))
+            child.add_argument("--apply", action="store_true")
+            child.add_argument("--map", action="append", default=[], metavar="SOURCE=LOCAL")
+            child.add_argument("--label", metavar="TEXT")
+            child.add_argument("--message-id", metavar="ID")
         if command == "sync":
             mode = child.add_mutually_exclusive_group()
             mode.add_argument("--status", action="store_true")
@@ -190,18 +205,34 @@ def run(args):
     if args.command == "init":
         root = explicit.resolve() if explicit is not None else Path.cwd()
         raw = input_object()
+        has_conn_opts = bool(args.token_file or args.storage_origin or args.no_files or args.competition)
+        if args.board_file:
+            if args.ctfd or args.provider or args.url or has_conn_opts:
+                raise WorkspaceError("invalid_arguments", "--board-file cannot be combined with live platform options.")
+            return board_import.init_from_file(root, raw, args.board_file)
         if args.ctfd:
+            if args.url or (args.provider and args.provider != "ctfd"):
+                raise WorkspaceError("invalid_arguments", "Use either --ctfd URL or --provider PROVIDER --url URL.")
             return sync.init(root, raw, args)
-        if args.token_file or args.storage_origin or args.no_files:
-            raise WorkspaceError("invalid_arguments", "Connection options require --ctfd.")
+        if args.provider or args.url:
+            if not (args.provider and args.url):
+                raise WorkspaceError("invalid_arguments", "Specify both --provider and --url.")
+            return sync.init(root, raw, args)
+        if has_conn_opts:
+            raise WorkspaceError("invalid_arguments", "Connection options require --ctfd or --provider and --url.")
         return events.initialize(root, raw), []
     if args.command == "learn" and args.search is not None:
         return {"lessons": learning.search(args.search)}, []
     root = discover_event(explicit)
+    if args.command == "board-import":
+        return board_import.import_board(
+            root, args.path, fmt=args.format, apply=args.apply,
+            mappings=args.map, label=args.label, message_id=args.message_id,
+        )
     if args.command == "sync":
         if ((args.selectors or args.category or args.incomplete)
                 and (args.status or args.connect or args.disconnect or args.full)
-                or not args.connect and (args.token_file or args.storage_origin or args.map)
+                or not args.connect and (args.token_file or args.storage_origin or args.map or args.provider or args.competition)
                 or args.resolve and (len(args.selectors) != 1 or args.category or args.incomplete or args.full)):
             raise WorkspaceError("invalid_arguments", "Choose a single sync operation and its applicable options.")
         return sync.command(root, args)
@@ -311,9 +342,10 @@ def emit_watch(args, data, warnings):
             title = json.dumps(item["title"], ensure_ascii=True)
             if item["kind"] == "renamed":
                 title = f'{json.dumps(item["previous_title"], ensure_ascii=True)} → {title}'
-            points = f"{item['points']} pts"
+            points = "unknown" if item["points"] is None else f"{item['points']} pts"
             if item["kind"] == "points":
-                points = f"{item['previous_points']} → {points}"
+                prev_points = "unknown" if item["previous_points"] is None else str(item["previous_points"])
+                points = f"{prev_points} → {points}"
             print(f'{item["kind"].upper():12} {item["id"]}  {title}  {points}')
         for item in warnings:
             print(item["message"], file=sys.stderr)
