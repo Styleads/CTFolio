@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for v0.2.3 (provisional until release).
+Accepted for v0.2.3.
 
 ## Context
 
