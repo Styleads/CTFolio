@@ -30,11 +30,11 @@ Prefix chat commands with `/` in Claude Code, OpenCode, and Antigravity, or `$` 
 | `ctf-learn` | Review proposals or search query | `learn` | Approve, edit, merge, or reject reusable lessons after finish, or search approved local lessons. |
 | `ctf-export` | `PATH` (`--event`, `--include-flags`, `--include-files`, `--include-text`) | `export` | Preview or write a portable profile or selected event transfer bundle (plaintext). |
 | `ctf-import` | `PATH` (`--into DIR`, `--trust-lessons`) | `import` | Validate, preview, and safely restore a profile or event bundle without executing its contents. |
-| `ctf-sync` | Preview, refresh, or link CTFd | `sync` | Manage the optional event connection and import organizer material. |
+| `ctf-sync` | Preview, refresh, or link CTFd/rCTF | `sync` | Manage the optional platform connection and import organizer material. |
 | `ctf-watch` | Optional polling interval | `watch` | Run board synchronization in a foreground terminal. |
 | `ctf-doctor` | Optional `--event PATH` | `doctor` | Run read-only checks for adapter conflicts, inventory access, locks, missing originals, and damaged records. |
 
-## CLI subcommands (27)
+## CLI subcommands (28)
 
 Global and common flags: `--help` and `--version` (top-level); `--json` on all commands; `--event PATH` on all subcommands except `import` (which uses `--into`). For `export`, put the bundle `PATH` before `--event [ROOT]`. All options must be spelled out in full.
 
@@ -46,11 +46,12 @@ Global and common flags: `--help` and `--version` (top-level); `--json` on all c
 | `setup` | — | `--apply`, `--refresh`, `--tool TOOL`, `--install TOOL`, `--decline TOOL` (`python`, `git`, `jq`, `pdfinfo`, `tesseract`, `ffprobe`) | — | Preview or save tool inventory and manage selected package decisions. |
 | `doctor` | — | common only | — | Diagnose registration, inventory, locks, backups, and event records without writes. |
 | `profile` | — | common only | — | Show local XDG config/data/state roots and cached environment inventory. |
-| `init` | — | `--ctfd URL`, `--token-file PATH`, `--storage-origin URL`, `--no-files` | JSON | Initialize an event from a typed JSON proposal. |
+| `init` | — | `--ctfd URL`, `--provider PROVIDER`, `--url URL`, `--competition ID`, `--board-file PATH`, `--token-file PATH`, `--storage-origin URL`, `--no-files` | JSON | Initialize an event from a typed JSON proposal, live platform, or local board snapshot. |
 | `update` | — | `--apply`, `--official-correction` | JSON | Preview or apply typed organizer updates, hint records, and official corrections. |
+| `board-import` | `PATH` | `--format FORMAT`, `--apply`, `--map SOURCE=LOCAL`, `--label TEXT`, `--message-id ID` | — | Preview or import a local JSON or CSV board snapshot offline. |
 | `attachments` | `CHALLENGE_ID` | `--apply` | JSON | Preview or register an inbox file from `challenges/ID/files/`. |
-| `sync` | Optional challenge selector(s) | `--apply`, `--full`, `--category CATEGORY`, `--incomplete`, `--status`, `--changes`, `--ack TOKEN`, `--connect URL`, `--disconnect`, `--token-file PATH`, `--storage-origin URL`, `--map REMOTE=LOCAL`, `--resolve POLICY`, `--no-files` | — | Preview, apply, review or acknowledge CTFd changes. |
-| `watch` | — | `--interval SECONDS` | — | Refresh a linked board in the foreground. JSON output uses one envelope per line. |
+| `sync` | Optional challenge selector(s) | `--apply`, `--full`, `--category CATEGORY`, `--incomplete`, `--status`, `--changes`, `--ack TOKEN`, `--connect URL`, `--disconnect`, `--provider PROVIDER`, `--competition ID`, `--token-file PATH`, `--storage-origin URL`, `--map REMOTE=LOCAL`, `--resolve POLICY`, `--no-files` | — | Preview, apply, review or acknowledge platform board changes. |
+| `watch` | — | `--interval SECONDS` | — | Refresh a linked platform board in the foreground. JSON output uses one envelope per line. |
 | `history` | — | `--revision REV` | — | List recent event audit metadata or inspect one source revision. |
 | `triage` | — | `--offline` | — | Rank available challenges and list blocked work. |
 | `status` | — | `--offline` | — | Summarize progress, participation, blockers, and official vs. local scores. |
@@ -116,7 +117,7 @@ Open the event in OpenCode and run `/ctf-resume OSINT-001`. The latest checkpoin
 | `context ID` or `resume ID` | Show the event rules, statement, challenge revision, last committed checkpoint, current attempt, and up to the ten most recently added candidate IDs with states. Include profile inventory when readable. |
 | `finish` | Build or refresh `walkthrough.md` with one section per challenge. Requires `private_reporting` to be explicitly `allowed`. |
 
-For `init --ctfd URL`, the initial challenge list can be empty and the merged inventory can contain up to 500 challenges. See the [CTFd guide](ctfd.md) for permissions and refresh behavior.
+For `init --ctfd URL` or `init --provider rctf --url URL`, the initial challenge list can be empty and the merged inventory can contain up to 500 challenges. For custom hosts, use `init --board-file PATH` with a local JSON or CSV snapshot containing stable source IDs, or update an existing event with `board-import PATH`. See the [platforms guide](platforms.md) and [CTFd guide](ctfd.md) for permissions, schema compatibility, and refresh behavior.
 
 The manual event proposal requires `name`, `source` with `label` and exact `text`, and an array of 1–100 `challenges`. Each challenge requires a unique `id` such as `OSINT-001` and a `title`. Category and statement can be omitted or null. Nonnegative integer `points` are optional and remain null when unknown. An optional `timezone` uses an IANA identifier. The `rules` object can record `ai_assistance`, `private_reporting`, `autonomy`, `external_sharing`, `platform_access`, `submission`, `hint_use`, `author_contact`, `writeup_authorship`, `disclosure`, and `publication_embargo`. Use `allowed`, `prohibited`, `conditional`, or `unknown`, or an object with `status` and `conditions`. Omitted rule states are unknown. Supply valid UTF-8 JSON through stdin. Unknown fields fail validation. [Paper Trail sample input](../tests/fixtures/paper-trail.json)
 

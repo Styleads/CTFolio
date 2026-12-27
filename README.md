@@ -103,9 +103,9 @@ You submit answers and buy hints yourself. After checking a submission, use `/ct
 
 **Use `/ctf-finish --draft` while competing.** Running `/ctf-finish` records the live cutoff and writes `walkthrough.md`, including unfinished challenges. Later practice stays separate. Private reporting must be explicitly allowed.
 
-## Optional CTFd integration
+## Optional platform integrations and local imports
 
-Link an authorized CTFd board during event initialization or connect an existing workspace. CTFolio discovers newly released challenges and fetches statements and supported attachments when you open a task. Run `ctf-agent watch` in a terminal for continuous board refresh with zero model calls. See the [CTFd setup and command guide](docs/ctfd.md).
+Link an authorized **CTFd** or **OtterSec rCTF v2** board during event initialization or connect an existing workspace, or import local JSON/CSV board snapshots offline for custom hosts. CTFolio discovers newly released challenges and fetches statements and supported attachments when you open a task. Run `ctf-agent watch` in a terminal for continuous board refresh with zero model calls. Live upstream rCTF instances remain untested (validated with synthetic fixtures only). See the [platforms guide](docs/platforms.md) and [CTFd setup guide](docs/ctfd.md).
 
 ## Client commands
 

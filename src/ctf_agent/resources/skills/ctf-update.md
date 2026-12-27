@@ -8,4 +8,4 @@ For hints, separate hint_offer from hint_purchase. Require the player's confirma
 
 Use an event change for a player-supplied official_score with value, timestamp, and source. Keep the official balance separate from local scoring inputs. Use correct-result for a player-confirmed submission correction and link it to the current effective submission ID.
 
-When asked to refresh a linked CTFd board, use ctf-sync. Continue to use typed organizer updates for pasted announcements and other manual corrections.
+When asked to refresh a linked CTFd or rCTF v2 board, use ctf-sync. For custom hosts with a local JSON or CSV board snapshot, preview with `ctf-agent board-import PATH --json`, resolve any ambiguous rows with `--map SOURCE=LOCAL` or `--map SOURCE=NEW`, and commit with `--apply`. Continue to use typed organizer updates for pasted announcements and other manual corrections.

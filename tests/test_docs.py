@@ -43,7 +43,7 @@ def test_skill_names_documented_in_readme_and_commands_doc():
 def test_cli_subcommands_and_flags_documented():
     parser = arguments()
     docs = COMMANDS_DOC.read_text(encoding="utf-8")
-    cli_section = section(docs, "CLI subcommands (27)")
+    cli_section = section(docs, "CLI subcommands (28)")
     rows = cli_table_rows(cli_section)
 
     global_opts = [

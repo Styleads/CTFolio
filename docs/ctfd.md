@@ -2,6 +2,8 @@
 
 Use a CTFd event's HTTPS base URL, including any application subpath. Check the organizer's rules for platform automation, file downloads and AI use before connecting. The helper requires a reviewed `platform_access` rule of `allowed`. If the organizer allows board reads with conditions, record those conditions in the source and use only the permitted refresh and download options.
 
+For explicit `--provider ctfd`, OtterSec rCTF v2 support, `--competition` scoping, and offline local JSON/CSV board imports, see the [platforms guide](platforms.md).
+
 ## Start or link an event
 
 In chat, give `ctf-init` the event URL and rules. For the terminal helper, save a proposal in the event directory and pass it on stdin.

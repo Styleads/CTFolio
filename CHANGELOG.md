@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Extract a shared multi-provider platform interface (`providers.py`) with explicit provider capability reporting, opaque remote IDs, distinct `null` vs. `0` point values, and `--competition` scoping.
+- Add an experimental **OtterSec rCTF v2** adapter (`--provider rctf --url URL`, `sync --connect URL --provider rctf`) targeting `GET /api/v2/challs` with optional `Bearer` token files, bounded attachment downloads, HTTP validator reuse, and strict projection discipline (discarding unrequested per-user fields on board refreshes and details). **Live upstream rCTF instances remain untested**; validation uses synthetic fixtures only.
+- Add offline **local JSON/CSV board snapshot** support via `ctf-agent init --board-file PATH` and `ctf-agent board-import PATH` (with `--format`, `--map SOURCE=LOCAL|NEW`, `--label`, `--message-id`, and `--apply`). Supports ambiguity previews, ignored-column disclosure, replay-safe repeat imports, and alias preservation.
+- Add **event schema 4** for non-CTFd providers and competition-scoped linked events with automatic `.ctf/event.v{1,2,3}.backup.json` backups on upgrade. Standard CTFd workspaces without `--competition`, transfer format 1, and JSON envelope schema 1 remain compatible. Back up the full workspace before upgrading or linking; older helpers reject schema 4 cleanly with `unsupported_schema`, and rollback uses a matching full workspace backup.
+
 ## 0.2.2 - 2026-12-25
 
 - Extend `ctf-sync` with selective multi-ID, `--category`, and `--incomplete` synchronization, zero-open local previews (showing tasks to open, known file counts, unknown sizes, and verification disclosures), and per-task batch summaries with resumable retry for incomplete items.
